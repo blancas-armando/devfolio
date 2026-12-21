@@ -18,41 +18,9 @@
 
 ---
 
-<!-- TODO: Add a GIF demo here showing the app in action -->
-<!-- Suggested: Record a 30-second demo showing: brief command, stock lookup, AI chat -->
+<img src="docs/assets/home.png" alt="DevFolio's opening screen: the logo, four starter tips and a command prompt." />
 
-```
-╭──────────────────────────────────────────────────────────────────────────────╮
-│                                                                              │
-│    ██████╗ ███████╗██╗   ██╗███████╗ ██████╗ ██╗     ██╗ ██████╗             │
-│    ██╔══██╗██╔════╝██║   ██║██╔════╝██╔═══██╗██║     ██║██╔═══██╗            │
-│    ██║  ██║█████╗  ██║   ██║█████╗  ██║   ██║██║     ██║██║   ██║            │
-│    ██║  ██║██╔══╝  ╚██╗ ██╔╝██╔══╝  ██║   ██║██║     ██║██║   ██║            │
-│    ██████╔╝███████╗ ╚████╔╝ ██║     ╚██████╔╝███████╗██║╚██████╔╝            │
-│    ╚═════╝ ╚══════╝  ╚═══╝  ╚═╝      ╚═════╝ ╚══════╝╚═╝ ╚═════╝             │
-│                                                                              │
-│    Real-time market data • AI analysis • SEC filings • Options chains        │
-│                                                                              │
-├──────────────────────────────────────────────────────────────────────────────┤
-│  > s NVDA 1y                                                                 │
-│                                                                              │
-│  NVIDIA Corporation (NVDA)                                    $142.50 +2.3%  │
-│  Semiconductors | Santa Clara, CA                                            │
-│                                                                              │
-│  150 ┤                                                           ╭───        │
-│  125 ┤                                              ╭────────────╯           │
-│  100 ┤                        ╭─────────────────────╯                        │
-│   75 ┤   ╭────────────────────╯                                              │
-│   50 ┼───╯                                                                   │
-│      Jan     Mar     May     Jul     Sep     Nov     Jan                     │
-│                                                                              │
-│  P/E: 65.2  │  Mkt Cap: $3.5T  │  52W: $45.01 - $152.89  │  Vol: 42.1M       │
-│                                                                              │
-│  AI: NVDA continues to dominate the AI chip market with 80%+ data center    │
-│  GPU share. Strong demand from hyperscalers and enterprise AI adoption.     │
-│                                                                              │
-╰──────────────────────────────────────────────────────────────────────────────╯
-```
+<img src="docs/assets/filings.png" alt="The filings command listing NVIDIA's ten most recent SEC filings, with form, date and size." />
 
 ## Why I Built This
 
