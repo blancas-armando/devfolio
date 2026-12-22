@@ -313,13 +313,11 @@ export function getFilingStats(filingId: number): {
   };
 }
 
-/**
- * Check if a filing has been processed
- */
-export function isFilingProcessed(accessionNumber: string): boolean {
+/** The id of a stored filing, or null when it has to be downloaded first */
+export function getFilingId(accessionNumber: string): number | null {
   const db = getDb();
   const result = db.prepare(
     'SELECT id FROM sec_filings WHERE accession_number = ? AND processed_at IS NOT NULL'
-  ).get(accessionNumber);
-  return !!result;
+  ).get(accessionNumber) as { id: number } | undefined;
+  return result?.id ?? null;
 }

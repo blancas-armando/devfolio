@@ -19,11 +19,13 @@ import {
   containsApiKey,
   COUNT_HELP,
   type NewHolding,
+  type Sale,
   isSentence,
   parseCount,
   parseHoldingRemoval,
-  parseNewHolding,
+  parseNewHoldings,
   parsePulseSetting,
+  parseSale,
   PULSE_HELP,
   withoutWatchlistPhrase,
 } from './parse.js';
@@ -68,12 +70,12 @@ import { generateResearchReport } from '../services/research.js';
 import { generateEarningsReport } from '../services/earnings.js';
 import { getETFProfile, compareETFs } from '../services/etf.js';
 import { getRecentFilings, getFilingText, getCompanyInfo, SEC_OUTAGE } from '../services/sec.js';
+import { storeFiling } from '../services/filingText.js';
 import {
   previewAround,
   searchFTS,
   compareRiskFactors,
   getProcessedFilings,
-  processAndStoreFiling,
   getSearchStats,
   type SearchResult,
 } from '../services/rag/index.js';
@@ -100,7 +102,7 @@ import { chat } from '../ai/agent.js';
 import { getActiveModelLabel, isAIAvailable } from '../ai/client.js';
 import { AIProviderError } from '../ai/errors.js';
 import { getWatchlist, addToWatchlist, removeFromWatchlist } from '../db/watchlist.js';
-import { addHolding, getHoldings, getPortfolio, removeHoldingsOf } from '../db/portfolio.js';
+import { addHolding, getHoldings, getPortfolio, removeHoldingsOf, sellShares, sharesOwned } from '../db/portfolio.js';
 import { getPulseConfig, updatePulseConfig } from '../db/config.js';
 import { getAllPreferences, deletePreference, clearAllPreferences } from '../db/preferences.js';
 import { getRecentMessages, searchMessages, getAllSessions, getAllTrackedSymbols } from '../db/memory.js';
@@ -302,14 +304,20 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
   const show = (block: OutputBlock): void => dispatch({ type: 'APPEND_OUTPUT', block });
 
   // Holdings read like sentences, so they come first
-  const newHolding = parseNewHolding(originalCommand);
-  if (newHolding) {
-    show('problem' in newHolding ? createErrorBlock(newHolding.problem) : await saveHolding(newHolding, signal));
+  const newHoldings = parseNewHoldings(originalCommand);
+  if (newHoldings) {
+    if ('problem' in newHoldings) show(createErrorBlock(newHoldings.problem));
+    else for (const holding of newHoldings) show(await saveHolding(holding, signal));
+    return;
+  }
+  const sale = parseSale(originalCommand);
+  if (sale) {
+    show('problem' in sale ? createErrorBlock(sale.problem) : recordSale(sale));
     return;
   }
   const holdingsToRemove = parseHoldingRemoval(originalCommand);
   if (holdingsToRemove) {
-    show('problem' in holdingsToRemove ? createErrorBlock(holdingsToRemove.problem) : removeHoldings(holdingsToRemove));
+    show(removeHoldings(holdingsToRemove));
     return;
   }
 
@@ -496,6 +504,11 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
       return;
     }
 
+    if (words.some(isNumber)) {
+      show(createErrorBlock('Nothing was added', ['For shares you own: add 10 AAPL at 150, 5 KO at 60', 'For your watchlist: add AAPL KO']));
+      return;
+    }
+
     const symbols = [...new Set(words.filter(isSymbol).map(toSymbol))];
     // Catch typos, but don't refuse a symbol just because it can't be checked right now
     const missing = symbols.length > 0 ? await findUnknownSymbols(symbols).catch(() => null) : [];
@@ -522,7 +535,13 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
 
   // Remove from watchlist
   if (cmd === 'rm' || cmd === 'remove') {
-    const symbols = splitList(parts.slice(1).join(' ')).map(toSymbol);
+    const words = splitList(parts.slice(1).join(' '));
+    if (words.some(isNumber)) {
+      show(createErrorBlock('Nothing was removed', ['For shares you own: rm 5 AAPL', 'For your watchlist: rm AAPL KO']));
+      return;
+    }
+
+    const symbols = words.map(toSymbol);
     if (symbols.length === 0) {
       show(createErrorBlock('Missing symbol', ['Usage: rm AAPL', 'For shares you own: rm AAPL from portfolio']));
       return;
@@ -720,21 +739,7 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
         for (const filing of filings.slice(0, 5)) { // Cache up to 5 most recent
           signal.throwIfAborted();
           try {
-            const text = await getFilingText(filing, Infinity);
-
-            if (text) {
-              processAndStoreFiling(
-                {
-                  symbol,
-                  form: filing.form,
-                  filingDate: filing.filingDate,
-                  accessionNumber: filing.fileUrl.split('/').pop()?.replace('.htm', '') || filing.fileUrl,
-                  fileUrl: filing.fileUrl,
-                },
-                text
-              );
-              cached++;
-            }
+            if (await storeFiling(symbol, filing) !== null) cached++;
           } catch {
             // Skip filings that can't be fetched
           }
@@ -1417,16 +1422,31 @@ async function saveHolding({ symbol, shares, price }: NewHolding, signal: AbortS
   try {
     quote = await getQuote(symbol);
   } catch (error) {
-    return createFailureBlock(`Could not check ${symbol}, so nothing was saved`, error);
+    return createFailureBlock(`Could not check ${symbol}, so it was not saved`, error);
   }
   signal.throwIfAborted();
   if (!quote) {
-    return createErrorBlock(`Symbol not found: ${symbol}`, ['Use the ticker symbol, like NFLX for Netflix. Nothing was saved.']);
+    return createErrorBlock(`Symbol not found: ${symbol}`, ['Use the ticker symbol, like NFLX for Netflix. It was not saved.']);
   }
 
   addHolding(symbol, shares, price);
   return createTextBlock(
     `Added ${formatShares(shares)} ${symbol} at ${formatMoney(price, quote.currency)} to your portfolio. Type p to see it.`,
+    'success'
+  );
+}
+
+function recordSale({ symbol, shares, hasPrice }: Sale): OutputBlock {
+  if (!sellShares(symbol, shares)) {
+    const owned = sharesOwned(symbol);
+    return createErrorBlock(
+      owned > 0 ? `You have ${formatShares(owned)} ${symbol} in your portfolio, so nothing changed` : `${symbol} is not in your portfolio`,
+      ['Type p to see what you own']
+    );
+  }
+  const priceNote = hasPrice ? ' The sale price is not kept.' : '';
+  return createTextBlock(
+    `Took ${formatShares(shares)} ${symbol} out of your portfolio, ${formatShares(sharesOwned(symbol))} left.${priceNote}`,
     'success'
   );
 }
@@ -1442,11 +1462,17 @@ function removeHoldings(symbols: string[]): OutputBlock {
   return createTextBlock(lines.join('\n'), removed.length > 0 ? 'success' : 'warning');
 }
 
+/** "5" or "$150", which nobody types for a watchlist */
+const isNumber = (word: string): boolean => /^\$?[\d.,]+$/.test(word);
+
 const formatShares = (shares: number): string => shares.toLocaleString('en-US', { maximumFractionDigits: 8 });
 
 async function askAI(question: string, dispatch: Dispatch, signal: AbortSignal): Promise<void> {
-  const response = await chat(question, { signal });
+  const onChange = (change: string): void =>
+    dispatch({ type: 'APPEND_OUTPUT', block: createTextBlock(`Saved: ${change}`, 'success') });
+  const response = await chat(question, { signal, onChange });
   dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<AnswerText text={response.message} />) });
+  dispatch({ type: 'APPEND_OUTPUT', block: createTextBlock(response.activity, 'info') });
 
   // Show AI learning transparency - what preferences were learned
   if (response.learnedPreferences && response.learnedPreferences.length > 0) {

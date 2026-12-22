@@ -24,6 +24,7 @@ vi.mock('../services/market.js', async (original) => ({
     duringNews();
     return [];
   },
+  findUnknownSymbols: async () => [],
 }));
 
 let openai: FakeOpenAI;
@@ -127,6 +128,20 @@ it('makes the AI answer when it keeps looking things up', async () => {
   await chat('Any news?');
   expect(openai.requestsTo(RESPONSES_PATH)).toHaveLength(5);
   expect(openai.requestsTo(RESPONSES_PATH).at(-1)?.json.tool_choice).toBe('none');
+});
+
+it('reports a change even when the AI fails before answering', async () => {
+  callTools(['add_to_watchlist', { symbols: ['AAPL'] }]);
+  const onChange = vi.fn(() => { openai.replies[RESPONSES_PATH] = { status: 400, body: { error: {} } }; });
+
+  await expect(chat('Add AAPL', { onChange })).rejects.toThrow();
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('added AAPL to your watchlist');
+  expect(getWatchlist()).toEqual(['AAPL']);
+});
+
+it('reports that nothing happened, whatever the AI claims', async () => {
+  answer('Portfolio updated: AAPL now 5 shares.');
+  expect((await chat('I sold 5 AAPL')).activity).toBe('Looked up: nothing. Changed: nothing');
 });
 
 describe('memory', () => {

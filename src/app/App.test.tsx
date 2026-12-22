@@ -46,7 +46,7 @@ beforeEach(async () => {
   vi.mocked(getQuote).mockImplementation(async symbol =>
     KNOWN.includes(symbol) ? { symbol, price: 1, change: 0, changePercent: 0, volume: 0 } : null);
   vi.mocked(getCompanyProfile).mockReset().mockResolvedValue(null);
-  vi.mocked(chat).mockReset().mockResolvedValue({ message: 'An answer', toolResults: [], learnedPreferences: [] });
+  vi.mocked(chat).mockReset().mockResolvedValue({ message: 'An answer', toolResults: [], activity: 'Looked up: nothing. Changed: nothing', learnedPreferences: [] });
   app = render(<App version="0" onSetup={() => {}} />);
   await wait();
 });
@@ -82,8 +82,24 @@ describe('holdings and watchlist', () => {
   it('does not save a holding that has no such symbol or could not be checked', async () => {
     expect(await run('add 5 shares of MSFTT at $420')).toContain('Symbol not found: MSFTT');
     vi.mocked(getQuote).mockRejectedValueOnce(new Error('offline'));
-    expect(await run('add 5 MSFT at 420')).toContain('nothing was saved');
+    expect(await run('add 5 MSFT at 420')).toContain('it was not saved');
     expect(getHoldings()).toEqual([]);
+  });
+
+  it('takes sold shares from the oldest purchase, and never more than there are', async () => {
+    await run('add 5 MSFT at 100, 5 MSFT at 200');
+    await run('add MSFT');
+    expect(await run('sold 11 MSFT')).toContain('You have 10 MSFT in your portfolio, so nothing changed');
+    expect(await run('rm 7 MSFT')).toContain('3 left');
+    expect(getHoldings()).toMatchObject([{ shares: 3, costBasis: 200 }]);
+    expect(getWatchlist()).toEqual(['MSFT']);
+  });
+
+  it('changes nothing when numbers and symbols are mixed up', async () => {
+    await run('add AAPL');
+    expect(await run('add AAPL 5 at 150')).toContain('Nothing was added');
+    expect(await run('rm AAPL 5')).toContain('Nothing was removed');
+    expect(getWatchlist()).toEqual(['AAPL']);
   });
 
   it('adds every symbol of a list', async () => {

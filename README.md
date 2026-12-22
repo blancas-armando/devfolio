@@ -318,6 +318,7 @@ const results = await ragSearch({
 | `p`, `portfolio` | View portfolio |
 | `add <SYM>...`, `rm <SYM>...` | Change your watchlist |
 | `add 10 AAPL at 150` | Add shares you own |
+| `sold 5 AAPL` | Take out shares you sold |
 | `filings <SYM>` | SEC filings |
 | `filing <N>` | Read filing |
 | `filings <SYM> cache` | Index the latest filings for search |
