@@ -4,6 +4,7 @@
  */
 
 import chalk from 'chalk';
+import { formatChange } from '../../utils/format.js';
 import type { EarningsReport, QuarterlyResults, KPIMetric, GuidanceMetric } from '../../services/earnings.js';
 import { stripAnsi, wrapText, truncateText } from '../ui.js';
 import { showHint } from '../hints.js';
@@ -42,7 +43,7 @@ function displayQuarterlyResultsTable(results: QuarterlyResults[], width: number
   }
 
   // Table header
-  const header = chalk.dim('Metric'.padEnd(14) + results.slice(0, 4).map(r => r.fiscalQuarter.padStart(12)).join(''));
+  const header = chalk.dim('Metric'.padEnd(14) + results.slice(0, 4).map(r => r.quarter.padStart(12)).join(''));
   const headerStripped = stripAnsi(header);
   const headerPadding = Math.max(0, innerWidth - headerStripped.length);
   console.log(chalk.magenta('│') + ' ' + header + ' '.repeat(headerPadding) + ' ' + chalk.magenta('│'));
@@ -249,15 +250,18 @@ export function displayEarningsReport(report: EarningsReport): void {
   console.log(chalk.magenta('├' + '─'.repeat(width - 2) + '┤'));
 
   // Track Record Summary
-  const beatColor = report.beatRate >= 75 ? chalk.green : report.beatRate >= 50 ? chalk.yellow : chalk.red;
-  const surpriseColor = report.avgSurprise >= 0 ? chalk.green : chalk.red;
+  if (report.beatRate !== null) {
+    const beatColor = report.beatRate >= 75 ? chalk.green : report.beatRate >= 50 ? chalk.yellow : chalk.red;
+    const surprise = report.avgSurprise ?? 0;
+    const surpriseColor = surprise >= 0 ? chalk.green : chalk.red;
 
-  const trackRecord = `Beat Rate: ${beatColor(`${report.beatRate.toFixed(0)}%`)}  |  Avg Surprise: ${surpriseColor(`${report.avgSurprise >= 0 ? '+' : ''}${report.avgSurprise.toFixed(1)}%`)}  |  Consecutive: ${chalk.cyan(String(report.consecutiveBeats))}`;
-  const trackStripped = stripAnsi(trackRecord);
-  const trackPadding = Math.max(0, innerWidth - trackStripped.length);
-  console.log(chalk.magenta('│') + ' ' + trackRecord + ' '.repeat(trackPadding) + ' ' + chalk.magenta('│'));
+    const trackRecord = `Beat Rate: ${beatColor(`${report.beatRate.toFixed(0)}%`)}  |  Avg Surprise: ${surpriseColor(report.avgSurprise === null ? 'N/A' : formatChange(surprise))}  |  Consecutive: ${chalk.cyan(String(report.consecutiveBeats ?? 'N/A'))}`;
+    const trackStripped = stripAnsi(trackRecord);
+    const trackPadding = Math.max(0, innerWidth - trackStripped.length);
+    console.log(chalk.magenta('│') + ' ' + trackRecord + ' '.repeat(trackPadding) + ' ' + chalk.magenta('│'));
 
-  console.log(chalk.magenta('├' + '─'.repeat(width - 2) + '┤'));
+    console.log(chalk.magenta('├' + '─'.repeat(width - 2) + '┤'));
+  }
 
   // Quarterly Results Table
   displayQuarterlyResultsTable(report.quarterlyResults, width);

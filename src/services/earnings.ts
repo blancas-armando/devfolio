@@ -3,7 +3,10 @@
  * Combines Yahoo Finance earnings data with SEC filings
  */
 
-import YahooFinance from 'yahoo-finance2';
+import { nullIfUnknownSymbol } from './market/client.js';
+import { getQuoteSummary } from './market/quoteSummary.js';
+import { getNumber, getStatements, type StatementRow } from './market/statements.js';
+import { formatLargeMoney, formatMoney, formatPercentValue, formatRatio, majorCurrency } from '../utils/format.js';
 import { complete } from '../ai/client.js';
 import { AIProviderError } from '../ai/errors.js';
 import { extractJson } from '../ai/json.js';
@@ -12,16 +15,13 @@ import {
   getRecentFilings,
   getFilingText,
   extractKeySections,
-  identify8KItems,
+  FORM_8K_ITEMS,
   getCompanyInfo,
   type SECFiling,
   type FilingSection,
   type CompanyInfo,
 } from './sec.js';
 import { getCompanyProfile, type CompanyProfile } from './market.js';
-
-// Initialize Yahoo Finance client
-const yahooFinance = new YahooFinance({ suppressNotices: ['yahooSurvey'], versionCheck: false });
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Types
@@ -35,8 +35,7 @@ export interface QuarterlyMetric {
 }
 
 export interface QuarterlyResults {
-  quarter: string;          // e.g., "Q3 2024"
-  fiscalQuarter: string;    // e.g., "FY24 Q3"
+  quarter: string;          // Month the quarter ended, e.g. "Sep 2026"
   reportDate: string;
 
   // Core Financials
@@ -73,7 +72,7 @@ export interface EarningsEstimates {
   currentQuarterRevenue: number | null;
   currentYearRevenue: number | null;
   numberOfAnalysts: number | null;
-  epsGrowth5Year: number | null;
+  currentQuarterEpsGrowth: number | null;
 }
 
 export interface EarningsReport {
@@ -89,6 +88,8 @@ export interface EarningsReport {
   nextEarningsDate: Date | null;
   quarterlyResults: QuarterlyResults[];
   estimates: EarningsEstimates;
+  /** Currency of earnings per share, which can differ from the price and the statements */
+  epsCurrency: string;
 
   // KPIs
   kpis: KPIMetric[];
@@ -96,10 +97,10 @@ export interface EarningsReport {
   // Guidance
   guidance: GuidanceMetric[];
 
-  // Beat/Miss Analysis
-  beatRate: number;
-  avgSurprise: number;
-  consecutiveBeats: number;
+  // Beat/Miss Analysis, null when there are no earnings per share to compare
+  beatRate: number | null;
+  avgSurprise: number | null;
+  consecutiveBeats: number | null;
 
   // SEC Filings
   recentFilings: SECFiling[];
@@ -143,18 +144,15 @@ function isEarningsAnalysisResponse(obj: unknown): obj is EarningsAnalysisRespon
 // Earnings Data Fetching
 // ═══════════════════════════════════════════════════════════════════════════
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 function getQuarterLabel(date: Date): string {
-  const month = date.getMonth();
-  const year = date.getFullYear();
-  const quarter = Math.floor(month / 3) + 1;
-  return `Q${quarter} ${year}`;
+  return date.toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 }
 
-function getFiscalQuarterLabel(date: Date): string {
-  const month = date.getMonth();
-  const year = date.getFullYear();
-  const quarter = Math.floor(month / 3) + 1;
-  return `FY${String(year).slice(-2)} Q${quarter}`;
+/** Report dates can differ by a few days between Yahoo's two sources */
+function isSameQuarter(a: Date, b: Date): boolean {
+  return Math.abs(a.getTime() - b.getTime()) < 45 * DAY_MS;
 }
 
 function calculateDiff(actual: number | null, consensus: number | null): number | null {
@@ -169,158 +167,102 @@ function getComment(diff: number | null): string | null {
   return 'In-line';
 }
 
+const NOT_PUBLISHED: QuarterlyMetric = { actual: null, consensus: null, diff: null, comment: null };
+
+type EpsQuarter = { quarter: Date | null; epsActual: number | null; epsEstimate: number | null };
+
+/**
+ * The last four quarters, newest first. Earnings per share arrive weeks before the full
+ * statements, so a quarter may come from either source.
+ */
+export function mergeQuarters(statements: StatementRow[], epsHistory: EpsQuarter[]): QuarterlyResults[] {
+  const reported = epsHistory.filter(eps => eps.quarter && eps.epsActual !== null);
+  const statementDates = statements.map(row => row.endDate);
+  const epsOnlyDates = reported
+    .flatMap(eps => eps.quarter ?? [])
+    .filter(quarter => !statementDates.some(date => isSameQuarter(date, quarter)));
+
+  return [...statementDates, ...epsOnlyDates]
+    .sort((a, b) => b.getTime() - a.getTime())
+    .slice(0, 4)
+    .map(endDate => {
+      const statement = statements.find(row => row.endDate === endDate);
+      const eps = reported.find(({ quarter }) => quarter && isSameQuarter(quarter, endDate));
+      const epsDiff = calculateDiff(eps?.epsActual ?? null, eps?.epsEstimate ?? null);
+
+      const actual = (...fields: string[]): number | null => (statement ? getNumber(statement, ...fields) : null);
+      const revenue = actual('totalRevenue', 'operatingRevenue');
+      const operatingIncome = actual('operatingIncome');
+
+      return {
+        quarter: getQuarterLabel(endDate),
+        reportDate: endDate.toLocaleDateString('en-US', { timeZone: 'UTC' }),
+        // Yahoo has no past estimates for anything but earnings per share
+        revenue: { ...NOT_PUBLISHED, actual: revenue },
+        operatingIncome: { ...NOT_PUBLISHED, actual: operatingIncome },
+        operatingMargin: {
+          ...NOT_PUBLISHED,
+          actual: revenue && operatingIncome !== null ? (operatingIncome / revenue) * 100 : null,
+        },
+        eps: {
+          actual: eps?.epsActual ?? null,
+          consensus: eps?.epsEstimate ?? null,
+          diff: epsDiff,
+          comment: getComment(epsDiff),
+        },
+        netIncome: { ...NOT_PUBLISHED, actual: actual('netIncome') },
+      };
+    });
+}
+
 async function getEarningsData(symbol: string): Promise<{
   quarterlyResults: QuarterlyResults[];
   estimates: EarningsEstimates;
   nextEarningsDate: Date | null;
+  epsCurrency: string | null;
 }> {
-  try {
-    // Fetch quoteSummary for earnings estimates and fundamentalsTimeSeries for quarterly statements
-    const [quoteSummaryResult, timeSeriesResult] = await Promise.all([
-      yahooFinance.quoteSummary(symbol, {
-        modules: [
-          'earnings',
-          'earningsHistory',
-          'earningsTrend',
-          'calendarEvents',
-        ],
-      }),
-      // Use fundamentalsTimeSeries for quarterly income statements (quoteSummary deprecated since Nov 2024)
-      yahooFinance.fundamentalsTimeSeries(symbol, {
-        period1: new Date(Date.now() - 2 * 365 * 24 * 60 * 60 * 1000), // 2 years ago
-        type: 'quarterly',
-        module: 'all',
-      }),
-    ]);
+  const [summary, statements] = await Promise.all([
+    getQuoteSummary(symbol, ['earningsHistory', 'earningsTrend', 'calendarEvents'])
+      .catch(nullIfUnknownSymbol),
+    getStatements(symbol, 'quarterly', 2).catch(() => []),
+  ]);
 
-    const result = quoteSummaryResult;
-    const earningsHistory = result.earningsHistory?.history ?? [];
+  const epsHistory = summary?.earningsHistory?.history ?? [];
+  const trend = summary?.earningsTrend?.trend ?? [];
+  const estimatesFor = (period: string): (typeof trend)[number] | undefined => trend.find(t => t.period === period);
 
-    // Group time series results by date and filter for quarterly data
-    const dataByDate = new Map<string, Record<string, unknown>>();
-    for (const item of timeSeriesResult) {
-      const dateKey = item.date.toISOString().split('T')[0];
-      const existing = dataByDate.get(dateKey) || { date: item.date };
-      const itemData = item as unknown as Record<string, unknown>;
-      for (const [key, value] of Object.entries(itemData)) {
-        if (key !== 'date' && value !== null && value !== undefined) {
-          existing[key] = value;
-        }
-      }
-      dataByDate.set(dateKey, existing);
-    }
+  const estimates: EarningsEstimates = {
+    currentQuarterEps: estimatesFor('0q')?.earningsEstimate?.avg ?? null,
+    currentYearEps: estimatesFor('0y')?.earningsEstimate?.avg ?? null,
+    nextQuarterEps: estimatesFor('+1q')?.earningsEstimate?.avg ?? null,
+    nextYearEps: estimatesFor('+1y')?.earningsEstimate?.avg ?? null,
+    currentQuarterRevenue: estimatesFor('0q')?.revenueEstimate?.avg ?? null,
+    currentYearRevenue: estimatesFor('0y')?.revenueEstimate?.avg ?? null,
+    numberOfAnalysts: estimatesFor('0q')?.earningsEstimate?.numberOfAnalysts ?? null,
+    currentQuarterEpsGrowth: estimatesFor('0q')?.growth ?? null,
+  };
 
-    // Sort by date (most recent first) and take top 4 quarters
-    const sortedData = Array.from(dataByDate.values())
-      .sort((a, b) => new Date(b.date as Date).getTime() - new Date(a.date as Date).getTime())
-      .slice(0, 4);
+  // Yahoo keeps the last date until the company sets a new one
+  const earningsDate = summary?.calendarEvents?.earnings?.earningsDate?.[0];
+  const isUpcoming = earningsDate !== undefined && earningsDate.getTime() > Date.now() - DAY_MS;
 
-    // Parse quarterly income statements from fundamentalsTimeSeries
-    const quarterlyResults: QuarterlyResults[] = [];
-
-    for (let i = 0; i < sortedData.length; i++) {
-      const stmt = sortedData[i];
-      const earnings = earningsHistory[i];
-
-      const endDate = stmt.date ? new Date(stmt.date as Date) : new Date();
-      const revenue = typeof stmt.totalRevenue === 'number' ? stmt.totalRevenue : null;
-      const operatingIncome = typeof stmt.operatingIncome === 'number' ? stmt.operatingIncome : null;
-      const netIncome = typeof stmt.netIncome === 'number' ? stmt.netIncome : null;
-      const operatingMargin = revenue && operatingIncome ? (operatingIncome / revenue) * 100 : null;
-
-      // EPS data from earnings history
-      const epsActual = earnings?.epsActual ?? null;
-      const epsEstimate = earnings?.epsEstimate ?? null;
-      const epsDiff = calculateDiff(epsActual, epsEstimate);
-
-      // For revenue consensus, we'll estimate based on available data
-      // Yahoo doesn't provide historical revenue consensus directly
-      const revenueDiff = null; // Would need external data source
-
-      quarterlyResults.push({
-        quarter: getQuarterLabel(endDate),
-        fiscalQuarter: getFiscalQuarterLabel(endDate),
-        reportDate: endDate.toLocaleDateString(),
-        revenue: {
-          actual: revenue,
-          consensus: null,  // Not available from Yahoo
-          diff: revenueDiff,
-          comment: null,
-        },
-        operatingIncome: {
-          actual: operatingIncome,
-          consensus: null,
-          diff: null,
-          comment: null,
-        },
-        operatingMargin: {
-          actual: operatingMargin,
-          consensus: null,
-          diff: null,
-          comment: null,
-        },
-        eps: {
-          actual: epsActual,
-          consensus: epsEstimate,
-          diff: epsDiff,
-          comment: getComment(epsDiff),
-        },
-        netIncome: {
-          actual: netIncome,
-          consensus: null,
-          diff: null,
-          comment: null,
-        },
-      });
-    }
-
-    // Parse forward estimates
-    const trend = result.earningsTrend?.trend ?? [];
-    const estimates: EarningsEstimates = {
-      currentQuarterEps: trend[0]?.earningsEstimate?.avg ?? null,
-      currentYearEps: trend[2]?.earningsEstimate?.avg ?? null,
-      nextQuarterEps: trend[1]?.earningsEstimate?.avg ?? null,
-      nextYearEps: trend[3]?.earningsEstimate?.avg ?? null,
-      currentQuarterRevenue: trend[0]?.revenueEstimate?.avg ?? null,
-      currentYearRevenue: trend[2]?.revenueEstimate?.avg ?? null,
-      numberOfAnalysts: trend[0]?.earningsEstimate?.numberOfAnalysts ?? null,
-      epsGrowth5Year: trend[0]?.growth ?? null,
-    };
-
-    // Get next earnings date
-    let nextEarningsDate: Date | null = null;
-    if (result.calendarEvents?.earnings?.earningsDate?.[0]) {
-      nextEarningsDate = new Date(result.calendarEvents.earnings.earningsDate[0]);
-    }
-
-    return { quarterlyResults, estimates, nextEarningsDate };
-  } catch {
-    return {
-      quarterlyResults: [],
-      estimates: {
-        currentQuarterEps: null,
-        currentYearEps: null,
-        nextQuarterEps: null,
-        nextYearEps: null,
-        currentQuarterRevenue: null,
-        currentYearRevenue: null,
-        numberOfAnalysts: null,
-        epsGrowth5Year: null,
-      },
-      nextEarningsDate: null,
-    };
-  }
+  return {
+    quarterlyResults: mergeQuarters(statements, epsHistory),
+    estimates,
+    nextEarningsDate: isUpcoming ? earningsDate : null,
+    epsCurrency: epsHistory[0]?.currency ?? null,
+  };
 }
 
-function analyzeBeatsAndMisses(results: QuarterlyResults[]): {
-  beatRate: number;
-  avgSurprise: number;
-  consecutiveBeats: number;
+export function analyzeBeatsAndMisses(results: QuarterlyResults[]): {
+  beatRate: number | null;
+  avgSurprise: number | null;
+  consecutiveBeats: number | null;
 } {
   const withEps = results.filter(r => r.eps.actual !== null && r.eps.consensus !== null);
 
   if (withEps.length === 0) {
-    return { beatRate: 0, avgSurprise: 0, consecutiveBeats: 0 };
+    return { beatRate: null, avgSurprise: null, consecutiveBeats: null };
   }
 
   const beats = withEps.filter(r => r.eps.comment === 'Beat');
@@ -331,7 +273,7 @@ function analyzeBeatsAndMisses(results: QuarterlyResults[]): {
     .filter((d): d is number => d !== null);
   const avgSurprise = surprises.length > 0
     ? surprises.reduce((a, b) => a + b, 0) / surprises.length
-    : 0;
+    : null;
 
   // Count consecutive beats from most recent
   let consecutiveBeats = 0;
@@ -356,8 +298,9 @@ async function generateEarningsAnalysis(
   profile: CompanyProfile | null,
   quarterlyResults: QuarterlyResults[],
   estimates: EarningsEstimates,
-  beatRate: number,
-  avgSurprise: number,
+  epsCurrency: string,
+  beatRate: number | null,
+  avgSurprise: number | null,
   filings: SECFiling[],
   keySections: FilingSection[],
 ): Promise<{
@@ -370,31 +313,34 @@ async function generateEarningsAnalysis(
   guidance: GuidanceMetric[];
 }> {
   // Format earnings data for prompt
+  const total = (value: number | null): string => formatLargeMoney(value, profile?.financialCurrency);
+  const eps = (value: number | null): string => (value !== null ? formatMoney(value, epsCurrency) : 'N/A');
+
   const earningsData = `COMPANY PROFILE:
 ${profile ? `
-- Price: $${profile.price.toFixed(2)} (${profile.changePercent >= 0 ? '+' : ''}${profile.changePercent.toFixed(2)}%)
-- Market Cap: $${profile.marketCap ? (profile.marketCap / 1e9).toFixed(2) : 'N/A'}B
-- P/E: ${profile.peRatio?.toFixed(2) ?? 'N/A'}
-- Revenue TTM: $${profile.revenue ? (profile.revenue / 1e9).toFixed(2) : 'N/A'}B
-- Operating Margin: ${profile.operatingMargin ? (profile.operatingMargin * 100).toFixed(1) : 'N/A'}%
-- Profit Margin: ${profile.profitMargin ? (profile.profitMargin * 100).toFixed(1) : 'N/A'}%
+- Price: ${formatMoney(profile.price, profile.currency)} (${formatPercentValue(profile.changePercent)})
+- Market Cap: ${formatLargeMoney(profile.marketCap, profile.currency)}
+- P/E: ${formatRatio(profile.peRatio)}
+- Revenue TTM: ${total(profile.revenue)}
+- Operating Margin: ${formatPercentValue(profile.operatingMargin, false)}
+- Profit Margin: ${formatPercentValue(profile.profitMargin, false)}
 ` : 'Not available'}
 
-QUARTERLY RESULTS (Last 4 Quarters):
-${quarterlyResults.slice(0, 4).map(q => `
-${q.fiscalQuarter} (${q.reportDate}):
-- Revenue: $${q.revenue.actual ? (q.revenue.actual / 1e9).toFixed(2) : 'N/A'}B
-- Operating Income: $${q.operatingIncome.actual ? (q.operatingIncome.actual / 1e9).toFixed(2) : 'N/A'}B
-- Operating Margin: ${q.operatingMargin.actual?.toFixed(1) ?? 'N/A'}%
-- EPS: $${q.eps.actual?.toFixed(2) ?? 'N/A'} vs Est $${q.eps.consensus?.toFixed(2) ?? 'N/A'} (${q.eps.comment ?? 'N/A'})`).join('\n')}
+QUARTERLY RESULTS (Last ${quarterlyResults.length} Quarters):
+${quarterlyResults.map(q => `
+Quarter ended ${q.quarter}:
+- Revenue: ${total(q.revenue.actual)}
+- Operating Income: ${total(q.operatingIncome.actual)}
+- Operating Margin: ${formatPercentValue(q.operatingMargin.actual, false)}
+- EPS: ${eps(q.eps.actual)} vs Est ${eps(q.eps.consensus)} (${q.eps.comment ?? 'N/A'})`).join('\n')}
 
-TRACK RECORD: ${beatRate.toFixed(0)}% beat rate, ${avgSurprise >= 0 ? '+' : ''}${avgSurprise.toFixed(1)}% avg surprise
+TRACK RECORD: ${beatRate !== null ? `${beatRate.toFixed(0)}% beat rate, ${formatPercentValue(avgSurprise)} avg surprise` : 'N/A'}
 
 FORWARD ESTIMATES:
-- Current Q EPS: $${estimates.currentQuarterEps?.toFixed(2) ?? 'N/A'}
-- Current Y EPS: $${estimates.currentYearEps?.toFixed(2) ?? 'N/A'}
-- Current Q Rev: $${estimates.currentQuarterRevenue ? (estimates.currentQuarterRevenue / 1e9).toFixed(2) : 'N/A'}B
-- 5Y Growth: ${estimates.epsGrowth5Year ? (estimates.epsGrowth5Year * 100).toFixed(1) : 'N/A'}%
+- Current Q EPS: ${eps(estimates.currentQuarterEps)}
+- Current Y EPS: ${eps(estimates.currentYearEps)}
+- Current Q Rev: ${total(estimates.currentQuarterRevenue)}
+- Current Q EPS Growth (vs a year ago): ${formatPercentValue(estimates.currentQuarterEpsGrowth !== null ? estimates.currentQuarterEpsGrowth * 100 : null)}
 
 SEC FILINGS:
 ${filings.slice(0, 5).map(f => `- ${f.form} (${f.filingDate}): ${f.description}`).join('\n')}
@@ -449,31 +395,32 @@ export async function generateEarningsReport(symbol: string): Promise<EarningsRe
   const upperSymbol = symbol.toUpperCase();
 
   try {
-    // Fetch all data in parallel
+    // Fetch all data in parallel; without the SEC there is still a report from Yahoo's numbers
     const [profile, secInfo, earningsData, filings] = await Promise.all([
       getCompanyProfile(upperSymbol),
-      getCompanyInfo(upperSymbol),
+      getCompanyInfo(upperSymbol).catch(() => null),
       getEarningsData(upperSymbol),
-      getRecentFilings(upperSymbol, ['10-K', '10-Q', '8-K'], 10),
+      getRecentFilings(upperSymbol).catch(() => []),
     ]);
 
     if (!profile && !secInfo) {
       return null;
     }
 
+    const epsCurrency = earningsData.epsCurrency ?? majorCurrency(profile?.currency ?? 'USD');
+
     // Analyze beat/miss patterns
     const { beatRate, avgSurprise, consecutiveBeats } = analyzeBeatsAndMisses(earningsData.quarterlyResults);
 
-    // Find latest 8-K (earnings release) and extract key sections
-    const latest8K = filings.find(f => f.form === '8-K');
+    // Find the latest earnings release, or else the latest 8-K, and extract key sections
+    const latest8K = filings.find(f => f.items?.includes('2.02')) ?? filings.find(f => f.form === '8-K');
+    const recent8KItems = (latest8K?.items ?? []).map(item => `${item}: ${FORM_8K_ITEMS[item] ?? 'Other'}`);
     let keySections: FilingSection[] = [];
-    let recent8KItems: string[] = [];
 
     if (latest8K) {
       const filingText = await getFilingText(latest8K, 30000);
       if (filingText) {
         keySections = extractKeySections(filingText);
-        recent8KItems = identify8KItems(filingText);
       }
     }
 
@@ -494,6 +441,7 @@ export async function generateEarningsReport(symbol: string): Promise<EarningsRe
       profile,
       earningsData.quarterlyResults,
       earningsData.estimates,
+      epsCurrency,
       beatRate,
       avgSurprise,
       filings,
@@ -509,6 +457,7 @@ export async function generateEarningsReport(symbol: string): Promise<EarningsRe
       nextEarningsDate: earningsData.nextEarningsDate,
       quarterlyResults: earningsData.quarterlyResults,
       estimates: earningsData.estimates,
+      epsCurrency,
       kpis: analysis.kpis,
       guidance: analysis.guidance,
       beatRate,
@@ -524,7 +473,7 @@ export async function generateEarningsReport(symbol: string): Promise<EarningsRe
       keyTakeaways: analysis.keyTakeaways,
       outlook: analysis.outlook,
     };
-  } catch {
-    return null;
+  } catch (error) {
+    return nullIfUnknownSymbol(error);
   }
 }

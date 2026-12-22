@@ -8,29 +8,37 @@
 import React from 'react';
 import { Box as InkBox, Text } from 'ink';
 import type { EarningsReport } from '../../services/earnings.js';
+import { WrappedText } from '../../components/output/WrappedText.js';
+import { describeFiling } from '../news/FilingsList.js';
 import { Panel, PanelRow, Section } from '../../components/core/Panel/index.js';
 import { palette, semantic } from '../../design/tokens.js';
 import { symbols } from '../../design/symbols.js';
-import { formatCurrency, formatPercent } from '../../utils/format.js';
+import { formatChange, formatLargeMoney, formatMoney, formatPercent } from '../../utils/format.js';
 
 export interface EarningsReportProps {
   report: EarningsReport;
 }
 
-// Format large numbers
-function formatLargeNumber(num: number | null): string {
-  if (num === null) return 'N/A';
-  if (num >= 1e12) return `$${(num / 1e12).toFixed(1)}T`;
-  if (num >= 1e9) return `$${(num / 1e9).toFixed(1)}B`;
-  if (num >= 1e6) return `$${(num / 1e6).toFixed(1)}M`;
-  return `$${num.toLocaleString()}`;
+const LABEL_WIDTH = 20;
+const VALUE_WIDTH = 14;
+
+type Currencies = { eps?: string; statements?: string };
+
+/** A figure the AI picked out. It writes "$" for every currency, so use the company's own. */
+function formatFigure(value: number | string | null, unit: string, currencies: Currencies): string {
+  if (value === null) return 'N/A';
+  if (typeof value === 'string') return value;
+  if (unit === '%') return `${value.toFixed(1)}%`;
+  if (unit === '$') return formatMoney(value, currencies.eps);
+  if (unit === '$B' || unit === '$M') return `${formatMoney(value, currencies.statements, 1)}${unit.slice(1)}`;
+  return `${value} ${unit}`.trim();
 }
 
 // Quarterly result row
-function QuarterlyRow({ fiscalQuarter, revenue, eps, comment }: {
-  fiscalQuarter: string;
-  revenue: number | null;
-  eps: number | null;
+function QuarterlyRow({ quarter, revenue, eps, comment }: {
+  quarter: string;
+  revenue: string;
+  eps: string;
   comment: string | null;
 }): React.ReactElement {
   const commentColor = comment === 'Beat' ? semantic.positive : comment === 'Miss' ? semantic.negative : semantic.warning;
@@ -38,13 +46,13 @@ function QuarterlyRow({ fiscalQuarter, revenue, eps, comment }: {
   return (
     <PanelRow>
       <InkBox width={10}>
-        <Text color={palette.text}>{fiscalQuarter}</Text>
+        <Text color={palette.text}>{quarter}</Text>
       </InkBox>
       <InkBox width={14}>
-        <Text color={palette.textTertiary}>{formatLargeNumber(revenue)}</Text>
+        <Text color={palette.textTertiary}>{revenue}</Text>
       </InkBox>
       <InkBox width={10}>
-        <Text color={palette.text}>{eps !== null ? `$${eps.toFixed(2)}` : 'N/A'}</Text>
+        <Text color={palette.text}>{eps}</Text>
       </InkBox>
       <InkBox width={10}>
         {comment && <Text color={commentColor}>{comment}</Text>}
@@ -54,23 +62,15 @@ function QuarterlyRow({ fiscalQuarter, revenue, eps, comment }: {
 }
 
 // KPI row component
-function KPIRow({ name, actual, consensus, comment, unit }: {
+function KPIRow({ name, actual, consensus, comment, unit, currencies }: {
   name: string;
   actual: number | string | null;
   consensus: number | string | null;
   comment: string | null;
   unit: string;
+  currencies: Currencies;
 }): React.ReactElement {
   const commentColor = comment === 'Beat' ? semantic.positive : comment === 'Miss' ? semantic.negative : semantic.warning;
-
-  const formatValue = (val: number | string | null): string => {
-    if (val === null) return 'N/A';
-    if (typeof val === 'string') return val;
-    if (unit === '%') return `${val.toFixed(1)}%`;
-    if (unit === '$B') return `$${val.toFixed(1)}B`;
-    if (unit === '$') return `$${val.toFixed(2)}`;
-    return String(val);
-  };
 
   return (
     <PanelRow>
@@ -78,12 +78,12 @@ function KPIRow({ name, actual, consensus, comment, unit }: {
         <Text color={palette.textTertiary}>{name}</Text>
       </InkBox>
       <InkBox width={12}>
-        <Text color={palette.text}>{formatValue(actual)}</Text>
+        <Text color={palette.text}>{formatFigure(actual, unit, currencies)}</Text>
       </InkBox>
       <InkBox width={12}>
-        <Text color={palette.textTertiary}>{formatValue(consensus)}</Text>
+        <Text color={palette.textTertiary}>{formatFigure(consensus, unit, currencies)}</Text>
       </InkBox>
-      {comment && (
+      {comment && consensus !== null && (
         <Text color={commentColor}>{comment}</Text>
       )}
     </PanelRow>
@@ -91,30 +91,22 @@ function KPIRow({ name, actual, consensus, comment, unit }: {
 }
 
 // Guidance row component
-function GuidanceRow({ metric, guidance, change, unit }: {
+function GuidanceRow({ metric, guidance, change, unit, currencies }: {
   metric: string;
   guidance: number | string | null;
   change: string | null;
   unit: string;
+  currencies: Currencies;
 }): React.ReactElement {
   const changeColor = change === 'Raised' ? semantic.positive : change === 'Lowered' ? semantic.negative : semantic.warning;
 
-  const formatValue = (val: number | string | null): string => {
-    if (val === null) return 'N/A';
-    if (typeof val === 'string') return val;
-    if (unit === '%') return `${val.toFixed(1)}%`;
-    if (unit === '$B') return `$${val.toFixed(0)}B`;
-    if (unit === '$') return `$${val.toFixed(2)}`;
-    return String(val);
-  };
-
   return (
     <PanelRow>
-      <InkBox width={18}>
+      <InkBox width={34}>
         <Text color={palette.textTertiary}>{metric}</Text>
       </InkBox>
       <InkBox width={12}>
-        <Text color={palette.text}>{formatValue(guidance)}</Text>
+        <Text color={palette.text}>{formatFigure(guidance, unit, currencies)}</Text>
       </InkBox>
       {change && (
         <Text color={changeColor}>{change}</Text>
@@ -123,8 +115,31 @@ function GuidanceRow({ metric, guidance, change, unit }: {
   );
 }
 
+function LabelRow({ label, value, color = palette.text }: { label: string; value: string; color?: string }): React.ReactElement {
+  return (
+    <PanelRow>
+      <InkBox width={LABEL_WIDTH}><Text color={palette.textTertiary}>{label}</Text></InkBox>
+      <Text color={color}>{value}</Text>
+    </PanelRow>
+  );
+}
+
+function EstimateRow({ label, current, next }: { label: string; current: string; next: string }): React.ReactElement {
+  return (
+    <PanelRow>
+      <InkBox width={LABEL_WIDTH}><Text color={palette.textTertiary}>{label}</Text></InkBox>
+      <InkBox width={VALUE_WIDTH}><Text color={palette.text}>{current}</Text></InkBox>
+      <Text color={palette.text}>{next}</Text>
+    </PanelRow>
+  );
+}
+
 export function EarningsReportView({ report }: EarningsReportProps): React.ReactElement {
   const profile = report.profile;
+  const { beatRate, avgSurprise, consecutiveBeats, estimates } = report;
+  const currencies: Currencies = { eps: report.epsCurrency, statements: profile?.financialCurrency };
+  const formatRevenue = (value: number | null): string => formatLargeMoney(value, currencies.statements);
+  const formatEps = (value: number | null): string => value === null ? 'N/A' : formatMoney(value, currencies.eps);
 
   return (
     <Panel width={78} title={report.symbol}>
@@ -148,46 +163,31 @@ export function EarningsReportView({ report }: EarningsReportProps): React.React
       {profile && (
         <Section>
           <PanelRow>
-            <Text bold color={palette.text}>{formatCurrency(profile.price)}</Text>
+            <Text bold color={palette.text}>{formatMoney(profile.price, profile.currency)}</Text>
             <Text>  </Text>
             <Text color={profile.changePercent >= 0 ? semantic.positive : semantic.negative}>
-              {profile.changePercent >= 0 ? symbols.arrowUp : symbols.arrowDown} {formatCurrency(profile.change)} ({formatPercent(profile.changePercent)})
+              {profile.changePercent >= 0 ? symbols.arrowUp : symbols.arrowDown} {formatMoney(profile.change, profile.currency)} ({formatPercent(profile.changePercent)})
             </Text>
           </PanelRow>
         </Section>
       )}
 
       {/* Beat/Miss Summary */}
-      <Section title="Track Record">
-        <PanelRow>
-          <InkBox width={20}>
-            <Text color={palette.textTertiary}>Beat Rate</Text>
-          </InkBox>
-          <Text color={report.beatRate >= 75 ? semantic.positive : report.beatRate >= 50 ? semantic.warning : semantic.negative}>
-            {report.beatRate.toFixed(0)}%
-          </Text>
-        </PanelRow>
-        <PanelRow>
-          <InkBox width={20}>
-            <Text color={palette.textTertiary}>Avg Surprise</Text>
-          </InkBox>
-          <Text color={report.avgSurprise >= 0 ? semantic.positive : semantic.negative}>
-            {report.avgSurprise >= 0 ? '+' : ''}{report.avgSurprise.toFixed(1)}%
-          </Text>
-        </PanelRow>
-        <PanelRow>
-          <InkBox width={20}>
-            <Text color={palette.textTertiary}>Consecutive Beats</Text>
-          </InkBox>
-          <Text color={palette.text}>{report.consecutiveBeats}</Text>
-        </PanelRow>
-      </Section>
+      {beatRate !== null && (
+        <Section title="Track Record">
+          <LabelRow label="Beat Rate" value={`${beatRate.toFixed(0)}%`} color={beatRate >= 75 ? semantic.positive : beatRate >= 50 ? semantic.warning : semantic.negative} />
+          {avgSurprise !== null && (
+            <LabelRow label="Avg Surprise" value={formatChange(avgSurprise)} color={avgSurprise >= 0 ? semantic.positive : semantic.negative} />
+          )}
+          {consecutiveBeats !== null && <LabelRow label="Consecutive Beats" value={String(consecutiveBeats)} />}
+        </Section>
+      )}
 
       {/* AI Summary */}
       <Section title="AI Summary">
         <PanelRow>
           <InkBox width={72}>
-            <Text color={palette.text} wrap="wrap">{report.earningsSummary}</Text>
+            <WrappedText color={palette.text} text={report.earningsSummary} />
           </InkBox>
         </PanelRow>
       </Section>
@@ -203,10 +203,10 @@ export function EarningsReportView({ report }: EarningsReportProps): React.React
           </PanelRow>
           {report.quarterlyResults.slice(0, 4).map((q) => (
             <QuarterlyRow
-              key={q.fiscalQuarter}
-              fiscalQuarter={q.fiscalQuarter}
-              revenue={q.revenue.actual}
-              eps={q.eps.actual}
+              key={q.quarter}
+              quarter={q.quarter}
+              revenue={formatRevenue(q.revenue.actual)}
+              eps={formatEps(q.eps.actual)}
               comment={q.eps.comment}
             />
           ))}
@@ -230,6 +230,7 @@ export function EarningsReportView({ report }: EarningsReportProps): React.React
               consensus={kpi.consensus}
               comment={kpi.comment}
               unit={kpi.unit}
+              currencies={currencies}
             />
           ))}
         </Section>
@@ -245,12 +246,13 @@ export function EarningsReportView({ report }: EarningsReportProps): React.React
               guidance={g.guidance}
               change={g.change}
               unit={g.unit}
+              currencies={currencies}
             />
           ))}
           {report.guidanceAnalysis && (
             <PanelRow>
               <InkBox width={72}>
-                <Text color={palette.textSecondary} wrap="wrap">{report.guidanceAnalysis}</Text>
+                <WrappedText color={palette.textSecondary} text={report.guidanceAnalysis} />
               </InkBox>
             </PanelRow>
           )}
@@ -260,27 +262,12 @@ export function EarningsReportView({ report }: EarningsReportProps): React.React
       {/* Forward Estimates */}
       <Section title="Analyst Estimates">
         <PanelRow>
-          <InkBox width={20}><Text color={palette.textTertiary}>Current Q EPS</Text></InkBox>
-          <Text color={palette.text}>
-            {report.estimates.currentQuarterEps !== null ? `$${report.estimates.currentQuarterEps.toFixed(2)}` : 'N/A'}
-          </Text>
-          <Text>    </Text>
-          <InkBox width={16}><Text color={palette.textTertiary}>Next Q EPS</Text></InkBox>
-          <Text color={palette.text}>
-            {report.estimates.nextQuarterEps !== null ? `$${report.estimates.nextQuarterEps.toFixed(2)}` : 'N/A'}
-          </Text>
+          <InkBox width={LABEL_WIDTH}><Text color={palette.textTertiary}>EPS</Text></InkBox>
+          <InkBox width={VALUE_WIDTH}><Text color={palette.textTertiary}>Current</Text></InkBox>
+          <Text color={palette.textTertiary}>Next</Text>
         </PanelRow>
-        <PanelRow>
-          <InkBox width={20}><Text color={palette.textTertiary}>Current Y EPS</Text></InkBox>
-          <Text color={palette.text}>
-            {report.estimates.currentYearEps !== null ? `$${report.estimates.currentYearEps.toFixed(2)}` : 'N/A'}
-          </Text>
-          <Text>    </Text>
-          <InkBox width={16}><Text color={palette.textTertiary}>Next Y EPS</Text></InkBox>
-          <Text color={palette.text}>
-            {report.estimates.nextYearEps !== null ? `$${report.estimates.nextYearEps.toFixed(2)}` : 'N/A'}
-          </Text>
-        </PanelRow>
+        <EstimateRow label="Quarter" current={formatEps(estimates.currentQuarterEps)} next={formatEps(estimates.nextQuarterEps)} />
+        <EstimateRow label="Year" current={formatEps(estimates.currentYearEps)} next={formatEps(estimates.nextYearEps)} />
       </Section>
 
       {/* Key Takeaways */}
@@ -290,7 +277,7 @@ export function EarningsReportView({ report }: EarningsReportProps): React.React
             <PanelRow key={i}>
               <Text color={palette.accent}>{symbols.bullet} </Text>
               <InkBox width={70}>
-                <Text color={palette.text} wrap="wrap">{t}</Text>
+                <WrappedText color={palette.text} text={t} />
               </InkBox>
             </PanelRow>
           ))}
@@ -302,7 +289,7 @@ export function EarningsReportView({ report }: EarningsReportProps): React.React
         <Section title="Performance Trend">
           <PanelRow>
             <InkBox width={72}>
-              <Text color={palette.text} wrap="wrap">{report.performanceTrend}</Text>
+              <WrappedText color={palette.text} text={report.performanceTrend} />
             </InkBox>
           </PanelRow>
         </Section>
@@ -319,9 +306,9 @@ export function EarningsReportView({ report }: EarningsReportProps): React.React
               <InkBox width={12}>
                 <Text color={palette.textTertiary}>{f.filingDate}</Text>
               </InkBox>
-              <Text color={palette.text}>
-                {f.description.length > 45 ? f.description.substring(0, 42) + '...' : f.description}
-              </Text>
+              <InkBox width={54}>
+                <Text color={palette.text} wrap="truncate-end">{describeFiling(f)}</Text>
+              </InkBox>
             </PanelRow>
           ))}
         </Section>
@@ -332,7 +319,7 @@ export function EarningsReportView({ report }: EarningsReportProps): React.React
         <Section title="Outlook">
           <PanelRow>
             <InkBox width={72}>
-              <Text color={palette.text} wrap="wrap">{report.outlook}</Text>
+              <WrappedText color={palette.text} text={report.outlook} />
             </InkBox>
           </PanelRow>
         </Section>
