@@ -3,8 +3,10 @@
  * Real-time market snapshot with alerts and AI analysis
  */
 
-import YahooFinance from 'yahoo-finance2';
+import { MARKET_OUTAGE, yahooFinance } from './market/client.js';
 import { complete, isAIAvailable } from '../ai/client.js';
+import { usesOnlyChatGPT } from '../ai/config.js';
+import { explainMissingAnswer, SHORT_ANSWER_TIMEOUT_MS } from '../ai/errors.js';
 import { MARKET_PULSE_PROMPT } from '../ai/promptLibrary.js';
 import {
   getMarketOverview,
@@ -17,8 +19,7 @@ import {
 } from './market.js';
 import { getPulseConfig, type PulseConfig } from '../db/config.js';
 import { getWatchlist } from '../db/watchlist.js';
-
-const yahooFinance = new YahooFinance({ suppressNotices: ['yahooSurvey'], versionCheck: false });
+import { describeVix, formatChange } from '../utils/format.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Pulse Alert Types
@@ -52,7 +53,7 @@ export interface MarketPulse {
   marketStatus: MarketStatus;
   indices: IndexQuote[];
   vix: number | null;
-  breadth: { advancing: number; declining: number };
+  breadth: MarketOverview['breadth'];
   topSectors: SectorPerformance[];
   bottomSectors: SectorPerformance[];
   topMovers: MarketMover[];
@@ -62,6 +63,8 @@ export interface MarketPulse {
   watchlistSnapshot: WatchlistItem[];
   alerts: PulseAlert[];
   aiTake: string | null;
+  /** Why there is no AI take, when one was expected */
+  aiError?: string;
   asOfDate: Date;
   config: PulseConfig;
 }
@@ -99,7 +102,7 @@ function detectAlerts(overview: MarketOverview, config: PulseConfig): PulseAlert
       severity,
       category: 'volatility',
       title: `VIX at ${overview.vix.toFixed(1)}`,
-      detail: `Above your ${config.vixThreshold} threshold`,
+      detail: `Your alert level is ${config.vixThreshold}`,
     });
   }
 
@@ -114,7 +117,7 @@ function detectAlerts(overview: MarketOverview, config: PulseConfig): PulseAlert
         severity: 'info',
         category: 'sector',
         title: 'Sector rotation detected',
-        detail: `${topSector.name} (+${topSector.changePercent.toFixed(1)}%) vs ${bottomSector.name} (${bottomSector.changePercent.toFixed(1)}%)`,
+        detail: `${topSector.name} ${formatChange(topSector.changePercent)}, ${bottomSector.name} ${formatChange(bottomSector.changePercent)}`,
       });
     }
   }
@@ -148,7 +151,7 @@ function detectAlerts(overview: MarketOverview, config: PulseConfig): PulseAlert
 // AI Analysis
 // ═══════════════════════════════════════════════════════════════════════════
 
-function formatPulseDataForAI(pulse: Omit<MarketPulse, 'aiTake'>): string {
+function formatPulseDataForAI(pulse: MarketPulse): string {
   const lines: string[] = [];
 
   lines.push(`CURRENT MARKET STATE (${pulse.marketStatus}):`);
@@ -171,7 +174,7 @@ function formatPulseDataForAI(pulse: Omit<MarketPulse, 'aiTake'>): string {
 
   // VIX and DXY
   if (pulse.vix !== null) {
-    lines.push(`\nVIX: ${pulse.vix.toFixed(1)}`);
+    lines.push(`\nVIX: ${pulse.vix.toFixed(1)} (${describeVix(pulse.vix)})`);
   }
   if (pulse.dxy) {
     lines.push(
@@ -180,7 +183,7 @@ function formatPulseDataForAI(pulse: Omit<MarketPulse, 'aiTake'>): string {
   }
 
   // Breadth
-  lines.push(`\nBreadth: ${pulse.breadth.advancing} advancing, ${pulse.breadth.declining} declining`);
+  lines.push(`\nBreadth: ${pulse.breadth.advancing} advancing, ${pulse.breadth.declining} declining of ${pulse.breadth.total} large companies`);
 
   // Sectors
   if (pulse.topSectors.length > 0) {
@@ -214,91 +217,70 @@ function formatPulseDataForAI(pulse: Omit<MarketPulse, 'aiTake'>): string {
 
 // Using MARKET_PULSE_PROMPT from promptLibrary.js
 
-async function generateAITake(pulse: Omit<MarketPulse, 'aiTake'>): Promise<string | null> {
-  if (!isAIAvailable()) {
-    return null;
-  }
+async function generateAITake(pulse: MarketPulse): Promise<Pick<MarketPulse, 'aiTake' | 'aiError'>> {
+  // Someone whose ChatGPT sign-in ended should hear about it, so ask anyway and show the error
+  if (!isAIAvailable() && !usesOnlyChatGPT()) return { aiTake: null };
 
   try {
-    const marketData = formatPulseDataForAI(pulse);
-
     const response = await complete(
       {
         messages: [
           { role: 'system', content: MARKET_PULSE_PROMPT },
-          { role: 'user', content: marketData },
+          { role: 'user', content: formatPulseDataForAI(pulse) },
         ],
         maxTokens: 100,
         temperature: 0.7,
+        signal: AbortSignal.timeout(SHORT_ANSWER_TIMEOUT_MS),
       },
       'summary'
     );
 
-    return response.content?.trim() || null;
-  } catch {
-    return null;
+    return { aiTake: response.content?.trim() || null };
+  } catch (error) {
+    return { aiTake: null, aiError: explainMissingAnswer(error) };
   }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Market Status
+// Market Status, Futures and the Dollar
 // ═══════════════════════════════════════════════════════════════════════════
 
-function getMarketStatus(): MarketStatus {
-  const now = new Date();
-  const etOffset = -5; // EST (adjust for EDT if needed)
-  const utcHours = now.getUTCHours();
-  const utcMinutes = now.getUTCMinutes();
-  const etHours = (utcHours + 24 + etOffset) % 24;
-  const etMinutes = utcMinutes;
-  const etTime = etHours * 60 + etMinutes;
+type OtherQuotes = Pick<MarketPulse, 'marketStatus' | 'futures' | 'dxy'>;
 
-  const day = now.getUTCDay();
-  const isWeekend = day === 0 || day === 6;
-
-  if (isWeekend) return 'closed';
-
-  // Pre-market: 4:00 AM - 9:30 AM ET
-  if (etTime >= 240 && etTime < 570) return 'pre-market';
-  // Market open: 9:30 AM - 4:00 PM ET
-  if (etTime >= 570 && etTime < 960) return 'open';
-  // After-hours: 4:00 PM - 8:00 PM ET
-  if (etTime >= 960 && etTime < 1200) return 'after-hours';
-
-  return 'closed';
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Fetch Additional Data
-// ═══════════════════════════════════════════════════════════════════════════
-
-async function getFutures(): Promise<FuturesQuote[]> {
-  try {
-    const data = await yahooFinance.quote(['ES=F', 'NQ=F']);
-    const futuresArray = Array.isArray(data) ? data : [data];
-    return futuresArray.map((f) => ({
-      symbol: f.symbol === 'ES=F' ? 'ES' : 'NQ',
-      name: f.symbol === 'ES=F' ? 'S&P Futures' : 'Nasdaq Futures',
-      price: f.regularMarketPrice ?? 0,
-      changePercent: f.regularMarketChangePercent ?? 0,
-    }));
-  } catch {
-    return [];
+/** Yahoo knows holidays and early closes; between its late and early sessions it says PREPRE or POSTPOST */
+function toMarketStatus(marketState: string | undefined): MarketStatus {
+  switch (marketState) {
+    case 'PRE': return 'pre-market';
+    case 'REGULAR': return 'open';
+    case 'POST': return 'after-hours';
+    default: return 'closed';
   }
 }
 
-async function getDXY(): Promise<{ price: number; changePercent: number } | null> {
-  try {
-    const data = await yahooFinance.quote('DX-Y.NYB');
-    const quote = Array.isArray(data) ? data[0] : data;
-    if (!quote?.regularMarketPrice) return null;
-    return {
-      price: quote.regularMarketPrice,
-      changePercent: quote.regularMarketChangePercent ?? 0,
-    };
-  } catch {
-    return null;
-  }
+const FUTURES = [
+  { symbol: 'ES=F', shortSymbol: 'ES', name: 'S&P Futures' },
+  { symbol: 'NQ=F', shortSymbol: 'NQ', name: 'Nasdaq Futures' },
+];
+
+async function getOtherQuotes(): Promise<OtherQuotes> {
+  const quotes = await yahooFinance.quote(['SPY', 'DX-Y.NYB', ...FUTURES.map(({ symbol }) => symbol)])
+    .catch(() => { throw new Error(MARKET_OUTAGE); });
+  const find = (symbol: string) => quotes.find(quote => quote.symbol === symbol);
+
+  const marketStatus = toMarketStatus(find('SPY')?.marketState);
+  const futures = FUTURES.flatMap(({ symbol, shortSymbol, name }) => {
+    const { regularMarketPrice: price, regularMarketChangePercent: changePercent } = find(symbol) ?? {};
+    return price && changePercent !== undefined ? { symbol: shortSymbol, name, price, changePercent } : [];
+  });
+  const dollar = find('DX-Y.NYB');
+
+  return {
+    marketStatus,
+    futures: marketStatus === 'pre-market' ? futures : null,
+    dxy: dollar?.regularMarketPrice
+      ? { price: dollar.regularMarketPrice, changePercent: dollar.regularMarketChangePercent ?? 0 }
+      : null,
+  };
 }
 
 async function getWatchlistSnapshot(): Promise<WatchlistItem[]> {
@@ -306,9 +288,7 @@ async function getWatchlistSnapshot(): Promise<WatchlistItem[]> {
     const watchlist = getWatchlist();
     if (watchlist.length === 0) return [];
 
-    // Get quotes for first 3 watchlist items
-    const symbols = watchlist.slice(0, 3);
-    const quotes = await getQuotes(symbols);
+    const quotes = await getQuotes(watchlist);
 
     return quotes.map((q) => ({
       symbol: q.symbol,
@@ -336,51 +316,34 @@ async function getTopHeadline(): Promise<string | null> {
 
 export async function getMarketPulse(): Promise<MarketPulse> {
   const config = getPulseConfig();
-  const marketStatus = getMarketStatus();
 
-  // Fetch all data in parallel
-  const [overview, topHeadline, dxy, watchlistSnapshot, futures] = await Promise.all([
+  const [overview, topHeadline, otherQuotes, watchlistSnapshot] = await Promise.all([
     getMarketOverview(),
     getTopHeadline(),
-    getDXY(),
+    getOtherQuotes(),
     getWatchlistSnapshot(),
-    marketStatus === 'pre-market' ? getFutures() : Promise.resolve(null),
   ]);
 
-  // Detect alerts based on user config
-  const alerts = detectAlerts(overview, config);
-
-  // Get top/bottom sectors
-  const topSectors = overview.sectors.slice(0, 3);
-  const bottomSectors = overview.sectors.slice(-3).reverse();
-
-  // Get top movers by magnitude
   const topMovers = [...overview.gainers, ...overview.losers]
     .sort((a, b) => Math.abs(b.changePercent) - Math.abs(a.changePercent))
     .slice(0, config.topMoversCount);
 
-  const pulseWithoutAI: Omit<MarketPulse, 'aiTake'> = {
-    marketStatus,
+  const pulse: MarketPulse = {
+    ...otherQuotes,
     indices: overview.indices,
     vix: overview.vix,
     breadth: overview.breadth,
-    topSectors,
-    bottomSectors,
+    // On a day when nearly every sector moves the same way, one of these has fewer than three
+    topSectors: overview.sectors.filter(sector => sector.changePercent > 0).slice(0, 3),
+    bottomSectors: overview.sectors.filter(sector => sector.changePercent < 0).slice(-3).reverse(),
     topMovers,
     topHeadline,
-    futures,
-    dxy,
     watchlistSnapshot,
-    alerts,
+    alerts: detectAlerts(overview, config),
+    aiTake: null,
     asOfDate: overview.asOfDate,
     config,
   };
 
-  // Generate AI take
-  const aiTake = await generateAITake(pulseWithoutAI);
-
-  return {
-    ...pulseWithoutAI,
-    aiTake,
-  };
+  return { ...pulse, ...(await generateAITake(pulse)) };
 }

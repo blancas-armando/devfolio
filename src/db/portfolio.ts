@@ -1,4 +1,5 @@
 import { getDb } from './index.js';
+import { fromDbTime } from './time.js';
 import { getQuotes } from '../services/market.js';
 import type { Holding, Portfolio } from '../types/index.js';
 
@@ -53,7 +54,7 @@ export function getPortfolioRaw(): RawHolding[] {
     symbol: r.symbol,
     shares: r.shares,
     costBasis: r.cost_basis,
-    addedAt: new Date(r.added_at),
+    addedAt: fromDbTime(r.added_at),
   }));
 }
 
@@ -81,6 +82,13 @@ export function removeHolding(id: number): boolean {
   return result.changes > 0;
 }
 
+/** Remove every holding of a symbol, bought at once or in parts, and return what was removed */
+export function removeHoldingsOf(symbol: string): Holding[] {
+  const removed = getHoldings().filter(holding => holding.symbol === symbol);
+  getDb().prepare('DELETE FROM holdings WHERE symbol = ?').run(symbol);
+  return removed;
+}
+
 export function updateHolding(
   id: number,
   shares: number,
@@ -106,18 +114,20 @@ export async function getPortfolio(): Promise<Portfolio> {
     };
   }
 
-  // Fetch current prices
   const symbols = [...new Set(holdings.map((h) => h.symbol))];
-  const quotes = await getQuotes(symbols);
-  const priceMap = new Map(quotes.map((q) => [q.symbol, q.price]));
+  // Holdings are still worth showing when prices can't be loaded
+  const quotes = await getQuotes(symbols).catch(() => []);
+  const quoteMap = new Map(quotes.map((q) => [q.symbol, q]));
 
-  // Calculate values
   let totalValue = 0;
   let totalCost = 0;
 
   const enrichedHoldings = holdings.map((h) => {
-    const price = priceMap.get(h.symbol) || 0;
-    const value = price * h.shares;
+    const quote = quoteMap.get(h.symbol);
+    // Without a price the holding stays out of the totals, or it would look like a total loss
+    if (!quote) return h;
+
+    const value = quote.price * h.shares;
     const cost = h.costBasis * h.shares;
     const gain = value - cost;
     const gainPercent = cost > 0 ? (gain / cost) * 100 : 0;
@@ -127,10 +137,13 @@ export async function getPortfolio(): Promise<Portfolio> {
 
     return {
       ...h,
-      currentPrice: price,
+      currentPrice: quote.price,
       value,
       gain,
       gainPercent,
+      currency: quote.currency,
+      // An old saved price says nothing about today
+      dayChange: quote.isStale ? undefined : quote.change * h.shares,
     };
   });
 

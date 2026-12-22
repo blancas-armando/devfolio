@@ -47,11 +47,9 @@ export {
 export {
   Chart,
   Sparkline,
-  PriceChart,
   InlineChart,
   type ChartProps,
   type SparklineProps,
-  type PriceChartProps,
   type InlineChartProps,
 } from './Chart.js';
 

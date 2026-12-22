@@ -11,27 +11,37 @@ import type { ETFProfile as ETFProfileType } from '../../types/index.js';
 import { Panel, PanelRow, Section } from '../../components/core/Panel/index.js';
 import { palette, semantic } from '../../design/tokens.js';
 import { symbols } from '../../design/symbols.js';
-import { PriceChart } from '../../components/data/Chart.js';
-import { formatCurrency, formatPercent } from '../../utils/format.js';
+import { ASCIIChart } from '../../components/data/ASCIIChart.js';
+import { formatChange, formatLargeMoney, formatMoney, majorCurrency } from '../../utils/format.js';
 
 export interface ETFProfileProps {
   etf: ETFProfileType;
 }
 
-// Format large numbers
-function formatLargeNumber(num: number | null): string {
-  if (num === null || num === undefined) return 'N/A';
-  if (num >= 1e12) return '$' + (num / 1e12).toFixed(1) + 'T';
-  if (num >= 1e9) return '$' + (num / 1e9).toFixed(1) + 'B';
-  if (num >= 1e6) return '$' + (num / 1e6).toFixed(1) + 'M';
-  return '$' + num.toLocaleString();
+const NO_VALUE = '--';
+const SYMBOL_WIDTH = 12; // Fits foreign symbols such as 005930.KS
+
+function Return({ percent, digits = 2 }: { percent: number | null | undefined; digits?: number }): React.ReactElement {
+  if (percent == null) return <Text color={palette.textTertiary}>{NO_VALUE}</Text>;
+  return <Text color={percent >= 0 ? semantic.positive : semantic.negative}>{formatChange(percent, digits)}</Text>;
 }
 
-// Format percent with sign
-function formatPercentWithSign(val: number | null): string {
-  if (val === null) return 'N/A';
-  const sign = val >= 0 ? '+' : '';
-  return `${sign}${val.toFixed(2)}%`;
+/** A row of periods with the return for each one below it */
+function ReturnRows({ returns }: { returns: { label: string; percent: number | null }[] }): React.ReactElement {
+  return (
+    <>
+      <PanelRow>
+        {returns.map(({ label }) => (
+          <InkBox key={label} width={17}><Text color={palette.textTertiary}>{label}</Text></InkBox>
+        ))}
+      </PanelRow>
+      <PanelRow>
+        {returns.map(({ label, percent }) => (
+          <InkBox key={label} width={17}><Return percent={percent} /></InkBox>
+        ))}
+      </PanelRow>
+    </>
+  );
 }
 
 // Metric row component
@@ -58,24 +68,17 @@ function HoldingRow({ symbol, weight, changePercent, threeMonthReturn, ytdReturn
   threeMonthReturn?: number;
   ytdReturn?: number;
 }): React.ReactElement {
-  const formatPerf = (val: number | undefined): React.ReactElement => {
-    if (val === undefined) return <Text color={palette.textTertiary}>--</Text>;
-    const color = val >= 0 ? semantic.positive : semantic.negative;
-    const sign = val >= 0 ? '+' : '';
-    return <Text color={color}>{sign}{val.toFixed(1)}%</Text>;
-  };
-
   return (
     <PanelRow>
-      <InkBox width={8}>
+      <InkBox width={SYMBOL_WIDTH}>
         <Text bold color={palette.text}>{symbol}</Text>
       </InkBox>
       <InkBox width={8}>
         <Text color={semantic.warning}>{weight.toFixed(1)}%</Text>
       </InkBox>
-      <InkBox width={9}>{formatPerf(changePercent)}</InkBox>
-      <InkBox width={9}>{formatPerf(threeMonthReturn)}</InkBox>
-      <InkBox width={9}>{formatPerf(ytdReturn)}</InkBox>
+      <InkBox width={9}><Return percent={changePercent} digits={1} /></InkBox>
+      <InkBox width={9}><Return percent={threeMonthReturn} digits={1} /></InkBox>
+      <InkBox width={9}><Return percent={ytdReturn} digits={1} /></InkBox>
     </PanelRow>
   );
 }
@@ -107,7 +110,7 @@ function SectorBar({ name, weight, maxWeight }: {
   const bars = Math.round((weight / maxWeight) * barWidth);
   return (
     <PanelRow>
-      <InkBox width={20}>
+      <InkBox width={24}>
         <Text color={palette.textTertiary}>{name}</Text>
       </InkBox>
       <InkBox width={8}>
@@ -119,6 +122,7 @@ function SectorBar({ name, weight, maxWeight }: {
 }
 
 export function ETFProfileView({ etf }: ETFProfileProps): React.ReactElement {
+  const price = formatMoney(etf.price, etf.currency);
   const isUp = etf.changePercent >= 0;
   const arrow = isUp ? symbols.arrowUp : symbols.arrowDown;
 
@@ -127,7 +131,7 @@ export function ETFProfileView({ etf }: ETFProfileProps): React.ReactElement {
   const maxSectorWeight = sectors.length > 0 ? Math.max(...sectors.map(([_, w]) => w)) : 0;
 
   return (
-    <Panel width={72} title={etf.symbol}>
+    <Panel width={72} title={`${etf.symbol}  ${price}  ${formatChange(etf.changePercent, 2)}`}>
       {/* ETF name */}
       <PanelRow>
         <Text color={palette.text}>{etf.name}</Text>
@@ -144,10 +148,10 @@ export function ETFProfileView({ etf }: ETFProfileProps): React.ReactElement {
           <InkBox width={12}>
             <Text color={palette.textTertiary}>Price</Text>
           </InkBox>
-          <Text bold color={palette.text}>{formatCurrency(etf.price)}</Text>
+          <Text bold color={palette.text}>{price}</Text>
           <Text>  </Text>
           <Text color={isUp ? semantic.positive : semantic.negative}>
-            {arrow} {formatCurrency(etf.change)} ({formatPercent(etf.changePercent)})
+            {arrow} {formatMoney(etf.change, etf.currency)} ({formatChange(etf.changePercent, 2)})
           </Text>
         </PanelRow>
         <MetricRow
@@ -160,7 +164,7 @@ export function ETFProfileView({ etf }: ETFProfileProps): React.ReactElement {
           value={etf.expenseRatio !== null ? `${etf.expenseRatio.toFixed(2)}%` : 'N/A'}
           valueColor={semantic.warning}
         />
-        <MetricRow label="AUM" value={formatLargeNumber(etf.totalAssets)} />
+        <MetricRow label="Fund size" value={formatLargeMoney(etf.totalAssets, majorCurrency(etf.currency))} />
         {etf.inceptionDate && (
           <MetricRow
             label="Inception"
@@ -171,9 +175,9 @@ export function ETFProfileView({ etf }: ETFProfileProps): React.ReactElement {
 
       {/* Top Holdings */}
       {etf.topHoldings.length > 0 && (
-        <Section title="Top Holdings">
+        <Section title="Top Holdings (price change)">
           <PanelRow>
-            <InkBox width={8}><Text color={palette.textTertiary}>Symbol</Text></InkBox>
+            <InkBox width={SYMBOL_WIDTH}><Text color={palette.textTertiary}>Symbol</Text></InkBox>
             <InkBox width={8}><Text color={palette.textTertiary}>Weight</Text></InkBox>
             <InkBox width={9}><Text color={palette.textTertiary}>Today</Text></InkBox>
             <InkBox width={9}><Text color={palette.textTertiary}>3M</Text></InkBox>
@@ -189,13 +193,6 @@ export function ETFProfileView({ etf }: ETFProfileProps): React.ReactElement {
               ytdReturn={h.ytdReturn}
             />
           ))}
-          {etf.holdingsCount && etf.holdingsCount > 10 && (
-            <PanelRow>
-              <Text color={palette.textTertiary}>
-                ... ({etf.holdingsCount.toLocaleString()} total holdings)
-              </Text>
-            </PanelRow>
-          )}
         </Section>
       )}
 
@@ -236,97 +233,33 @@ export function ETFProfileView({ etf }: ETFProfileProps): React.ReactElement {
       )}
 
       {/* Performance */}
-      <Section title="Performance">
-        {/* Short-term returns in a row */}
-        <PanelRow>
-          <InkBox width={12}><Text color={palette.textTertiary}>1 Month</Text></InkBox>
-          <InkBox width={12}><Text color={palette.textTertiary}>3 Month</Text></InkBox>
-          <InkBox width={12}><Text color={palette.textTertiary}>6 Month</Text></InkBox>
-          <InkBox width={12}><Text color={palette.textTertiary}>YTD</Text></InkBox>
-        </PanelRow>
-        <PanelRow>
-          <InkBox width={12}>
-            <Text color={
-              etf.oneMonthReturn !== null
-                ? etf.oneMonthReturn >= 0 ? semantic.positive : semantic.negative
-                : palette.textTertiary
-            }>
-              {etf.oneMonthReturn !== null ? formatPercentWithSign(etf.oneMonthReturn) : 'N/A'}
-            </Text>
-          </InkBox>
-          <InkBox width={12}>
-            <Text color={
-              etf.threeMonthReturn !== null
-                ? etf.threeMonthReturn >= 0 ? semantic.positive : semantic.negative
-                : palette.textTertiary
-            }>
-              {etf.threeMonthReturn !== null ? formatPercentWithSign(etf.threeMonthReturn) : 'N/A'}
-            </Text>
-          </InkBox>
-          <InkBox width={12}>
-            <Text color={
-              etf.sixMonthReturn !== null
-                ? etf.sixMonthReturn >= 0 ? semantic.positive : semantic.negative
-                : palette.textTertiary
-            }>
-              {etf.sixMonthReturn !== null ? formatPercentWithSign(etf.sixMonthReturn) : 'N/A'}
-            </Text>
-          </InkBox>
-          <InkBox width={12}>
-            <Text color={
-              etf.ytdReturn !== null
-                ? etf.ytdReturn >= 0 ? semantic.positive : semantic.negative
-                : palette.textTertiary
-            }>
-              {etf.ytdReturn !== null ? formatPercentWithSign(etf.ytdReturn) : 'N/A'}
-            </Text>
-          </InkBox>
-        </PanelRow>
-        {/* Long-term returns in a row */}
-        <PanelRow>
-          <InkBox width={12}><Text color={palette.textTertiary}>1 Year</Text></InkBox>
-          <InkBox width={12}><Text color={palette.textTertiary}>3 Year</Text></InkBox>
-          <InkBox width={12}><Text color={palette.textTertiary}>5 Year</Text></InkBox>
-        </PanelRow>
-        <PanelRow>
-          <InkBox width={12}>
-            <Text color={
-              etf.oneYearReturn !== null
-                ? etf.oneYearReturn >= 0 ? semantic.positive : semantic.negative
-                : palette.textTertiary
-            }>
-              {etf.oneYearReturn !== null ? formatPercentWithSign(etf.oneYearReturn) : 'N/A'}
-            </Text>
-          </InkBox>
-          <InkBox width={12}>
-            <Text color={
-              etf.threeYearReturn !== null
-                ? etf.threeYearReturn >= 0 ? semantic.positive : semantic.negative
-                : palette.textTertiary
-            }>
-              {etf.threeYearReturn !== null ? formatPercentWithSign(etf.threeYearReturn) : 'N/A'}
-            </Text>
-          </InkBox>
-          <InkBox width={12}>
-            <Text color={
-              etf.fiveYearReturn !== null
-                ? etf.fiveYearReturn >= 0 ? semantic.positive : semantic.negative
-                : palette.textTertiary
-            }>
-              {etf.fiveYearReturn !== null ? formatPercentWithSign(etf.fiveYearReturn) : 'N/A'}
-            </Text>
-          </InkBox>
-        </PanelRow>
+      <Section title="Performance (dividends included)">
+        <ReturnRows
+          returns={[
+            { label: '1 Month', percent: etf.oneMonthReturn },
+            { label: '3 Months', percent: etf.threeMonthReturn },
+            { label: '6 Months', percent: etf.sixMonthReturn },
+            { label: 'YTD', percent: etf.ytdReturn },
+          ]}
+        />
+        <ReturnRows
+          returns={[
+            { label: '1 Year', percent: etf.oneYearReturn },
+            { label: '3 Years, a year', percent: etf.threeYearReturn },
+            { label: '5 Years, a year', percent: etf.fiveYearReturn },
+          ]}
+        />
       </Section>
 
       {/* Price Chart */}
-      {etf.historicalPrices.length > 10 && (
+      {etf.historicalData.length > 1 && (
         <Section title="Price Chart (90 days)">
-          <PanelRow padding={0}>
-            <PriceChart
-              data={etf.historicalPrices}
-              width={60}
+          <PanelRow>
+            <ASCIIChart
+              data={etf.historicalData.map(({ date, close }) => ({ date, value: close }))}
+              width={66}
               height={8}
+              currency={etf.currency}
             />
           </PanelRow>
         </Section>
@@ -335,7 +268,7 @@ export function ETFProfileView({ etf }: ETFProfileProps): React.ReactElement {
       {/* Footer with timestamp */}
       <PanelRow>
         <Text color={palette.textTertiary}>
-          As of {etf.asOfDate.toLocaleString('en-US', {
+          {etf.symbol} {price} as of {etf.asOfDate.toLocaleString('en-US', {
             month: 'short',
             day: 'numeric',
             year: 'numeric',
