@@ -316,6 +316,9 @@ function appReducer(state: AppState, action: AppAction): AppState {
         },
       };
 
+    case 'SET_LIVE':
+      return { ...state, ui: { ...state.ui, liveSymbols: action.symbols } };
+
     case 'SET_LAST_NEWS':
       return {
         ...state,

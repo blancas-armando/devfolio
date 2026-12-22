@@ -6,19 +6,34 @@
  */
 
 import React, { useState, useCallback } from 'react';
-import { Box as InkBox, Text, useInput, useApp } from 'ink';
+import { Box as InkBox, useInput, useApp, useStdin, useStdout } from 'ink';
 import { AppProvider, useAppState } from './AppContext.js';
 import { CommandInput } from '../components/input/CommandInput.js';
 import { OutputStream } from '../components/output/OutputBlock.js';
 import { ProcessingIndicator } from '../components/output/Spinner.js';
-import { StreamingText } from '../components/output/StreamingText.js';
 import { WelcomeScreen } from '../components/chrome/WelcomeScreen.js';
-import { StatusBar } from '../components/chrome/StatusBar.js';
+import { AnswerText } from '../components/output/AnswerText.js';
 import { createTextBlock, createErrorBlock, createCommandEchoBlock, createComponentBlock } from './types.js';
-import { addToHistory } from '../db/history.js';
+import type { AppAction, ErrorOutputBlock, OutputBlock } from './types.js';
+import {
+  containsApiKey,
+  COUNT_HELP,
+  type NewHolding,
+  isSentence,
+  parseCount,
+  parseHoldingRemoval,
+  parseNewHolding,
+  parsePulseSetting,
+  PULSE_HELP,
+  withoutWatchlistPhrase,
+} from './parse.js';
+import { POPULAR_SYMBOLS } from '../components/input/completions.js';
+import { describeDatabaseError } from '../db/index.js';
+import { addToHistory, getHistory } from '../db/history.js';
+import { createGroup, deleteGroup, getAllGroups, getGroup } from '../db/groups.js';
 
 // View Components
-import { HelpScreen } from '../views/screens/HelpScreen.js';
+import { HelpScreen, usageFor } from '../views/screens/HelpScreen.js';
 import { MarketBriefView } from '../views/market/MarketBrief.js';
 import { MarketPulseView } from '../views/market/MarketPulse.js';
 import { StockProfile } from '../views/stock/StockProfile.js';
@@ -37,6 +52,8 @@ import { HistoryView } from '../views/research/HistoryView.js';
 import { ETFProfileView } from '../views/etf/ETFProfile.js';
 import { ETFComparisonView } from '../views/etf/ETFComparison.js';
 import { LiveModeView } from '../views/market/LiveMode.js';
+import { OptionsChainView, OptionsOverviewView } from '../views/market/OptionsView.js';
+import { CryptoListView, CryptoProfileView } from '../views/market/CryptoView.js';
 import { StatsView } from '../views/debug/StatsView.js';
 import { PreferencesView } from '../views/settings/PreferencesView.js';
 import { RecallView } from '../views/chat/RecallView.js';
@@ -44,14 +61,15 @@ import { RecallView } from '../views/chat/RecallView.js';
 // Data Services
 import { getMarketBrief } from '../services/brief.js';
 import { getMarketPulse } from '../services/pulse.js';
-import { getCompanyProfile, compareStocks, getNewsFeed, fetchArticleContent, getQuotes, getEventsCalendar } from '../services/market.js';
+import { getCompanyProfile, compareStocks, getNewsFeed, fetchArticleContent, getQuote, getQuotes, findUnknownSymbols, getEventsCalendar } from '../services/market.js';
 import { getQuickTake } from '../services/quicktake.js';
 import { getRelatedStocks, runScreener, getAvailablePresets } from '../services/screener.js';
 import { generateResearchReport } from '../services/research.js';
 import { generateEarningsReport } from '../services/earnings.js';
 import { getETFProfile, compareETFs } from '../services/etf.js';
-import { getRecentFilings, getFilingText, getCompanyInfo } from '../services/sec.js';
+import { getRecentFilings, getFilingText, getCompanyInfo, SEC_OUTAGE } from '../services/sec.js';
 import {
+  previewAround,
   searchFTS,
   compareRiskFactors,
   getProcessedFilings,
@@ -66,6 +84,8 @@ import {
   testWebhook,
   getWebhookStats,
 } from '../alerts/webhook.js';
+import { getOptionsChain, getOptionsOverview } from '../services/options.js';
+import { getCryptoProfile, getTopCryptos } from '../services/crypto.js';
 import { explainMovement } from '../services/why.js';
 import { getAsciiLogo } from '../services/logo.js';
 import { getFinancialStatements } from '../services/financials.js';
@@ -77,13 +97,14 @@ import {
   exportHistoryCSV,
 } from '../services/export.js';
 import { chat } from '../ai/agent.js';
-import { getActiveModelLabel } from '../ai/client.js';
+import { getActiveModelLabel, isAIAvailable } from '../ai/client.js';
 import { AIProviderError } from '../ai/errors.js';
 import { getWatchlist, addToWatchlist, removeFromWatchlist } from '../db/watchlist.js';
-import { getPortfolio } from '../db/portfolio.js';
+import { addHolding, getHoldings, getPortfolio, removeHoldingsOf } from '../db/portfolio.js';
 import { getPulseConfig, updatePulseConfig } from '../db/config.js';
 import { getAllPreferences, deletePreference, clearAllPreferences } from '../db/preferences.js';
 import { getRecentMessages, searchMessages, getAllSessions, getAllTrackedSymbols } from '../db/memory.js';
+import { formatMoney } from '../utils/format.js';
 import { findSimilarCommands, KNOWN_COMMANDS, isNaturalLanguageInput } from '../utils/fuzzy.js';
 
 // Command parsers (still needed)
@@ -98,6 +119,9 @@ import {
   parseWhyCommand,
   parseFinancialsCommand,
   parseHistoryCommand,
+  isSymbol,
+  splitList,
+  toSymbol,
 } from '../cli/commands.js';
 
 // Shared state for article reading
@@ -111,20 +135,54 @@ let lastRefreshableCommand = '';
 // Commands that can be refreshed (data that changes over time)
 const REFRESHABLE_COMMANDS = ['s', 'stock', 'w', 'watchlist', 'p', 'portfolio', 'pulse', 'b', 'brief', 'news', 'screen'];
 
-const isTTY = process.stdin.isTTY ?? false;
+// The last comparison, so "group save" can name it
+let lastComparison: { symbols: string[]; type: 'stocks' | 'etfs' } | null = null;
+
+// More columns than this don't fit next to each other
+const MAX_STOCKS = 4;
+const MAX_FUNDS = 3;
+
+const TRY_AGAIN = 'Check your connection and try again in a minute';
+const MAX_FILING_CHARS = 10_000;
+const CLEAR_TERMINAL = '\x1b[2J\x1b[3J\x1b[H';
+
+/** Say what failed, and blame the connection only when it isn't the database or the AI */
+function createFailureBlock(message: string, error: unknown): ErrorOutputBlock {
+  const databaseProblem = describeDatabaseError(error);
+  if (databaseProblem) return createErrorBlock(databaseProblem);
+  if (error instanceof AIProviderError) return createErrorBlock(error.message, undefined, ['setup']);
+  if (error instanceof Error && error.message === SEC_OUTAGE) return createErrorBlock(SEC_OUTAGE);
+  return createErrorBlock(message, [TRY_AGAIN]);
+}
+
+/** Symbols that are surely meant as symbols, even in lowercase */
+function isFamiliarSymbol(symbol: string): boolean {
+  return POPULAR_SYMBOLS.includes(symbol)
+    || getWatchlist().includes(symbol)
+    || getHoldings().some(holding => holding.symbol === symbol);
+}
 
 interface AppProps {
+  version: string;
   /** Open the setup wizard */
   onSetup: () => void;
 }
 
-function AppInner({ onSetup }: AppProps): React.ReactElement {
+function AppInner({ version, onSetup }: AppProps): React.ReactElement {
   const { state, dispatch } = useAppState();
   const { exit } = useApp();
+  const { write } = useStdout();
+  const { isRawModeSupported } = useStdin();
   const [abortController, setAbortController] = useState<AbortController | null>(null);
 
   // Track if we should handle the 'r' key for refresh
   const [pendingRefresh, setPendingRefresh] = useState(false);
+
+  const clearScreen = useCallback(() => {
+    write(CLEAR_TERMINAL);
+    dispatch({ type: 'SET_LIVE', symbols: null });
+    dispatch({ type: 'CLEAR_OUTPUT' });
+  }, [write, dispatch]);
 
   useInput((input, key) => {
     if (key.ctrl && input === 'c') {
@@ -136,9 +194,7 @@ function AppInner({ onSetup }: AppProps): React.ReactElement {
         exit();
       }
     }
-    if (key.ctrl && input === 'l') {
-      dispatch({ type: 'CLEAR_OUTPUT' });
-    }
+    if (key.ctrl && input === 'l') clearScreen();
     // Ctrl+R to refresh last command
     if (key.ctrl && input === 'r' && !state.processing.isProcessing) {
       if (lastRefreshableCommand) {
@@ -147,7 +203,7 @@ function AppInner({ onSetup }: AppProps): React.ReactElement {
         dispatch({ type: 'APPEND_OUTPUT', block: createTextBlock('No command to refresh. Run a command first (e.g., s AAPL)', 'warning') });
       }
     }
-  }, { isActive: isTTY });
+  }, { isActive: isRawModeSupported });
 
   // Handle pending refresh outside of useInput to avoid async issues
   React.useEffect(() => {
@@ -166,12 +222,25 @@ function AppInner({ onSetup }: AppProps): React.ReactElement {
       return;
     }
 
+    if (['clear', 'home'].includes(trimmed.toLowerCase())) {
+      clearScreen();
+      return;
+    }
+
+    if (containsApiKey(trimmed)) {
+      dispatch({
+        type: 'APPEND_OUTPUT',
+        block: createErrorBlock('That looks like an API key, so it was not saved or sent', ['Add your key in setup instead'], ['setup']),
+      });
+      return;
+    }
+
+    // Live mode can be taller than the window, and what scrolled off can't be erased line by line
+    if (state.ui.liveSymbols) clearScreen();
     dispatch({ type: 'APPEND_OUTPUT', block: createCommandEchoBlock(trimmed) });
     dispatch({ type: 'SHOW_WELCOME', show: false });
 
-    const noHistoryCommands = ['exit', 'quit', 'q', 'help', '?', 'clear', 'home', 'history'];
-    const firstWord = trimmed.split(/\s+/)[0]?.toLowerCase();
-    if (!noHistoryCommands.includes(firstWord)) {
+    if (!['exit', 'quit', 'q', 'help', '?', 'history'].includes(trimmed.toLowerCase())) {
       try { addToHistory(trimmed); } catch { /* ignore */ }
     }
 
@@ -179,52 +248,75 @@ function AppInner({ onSetup }: AppProps): React.ReactElement {
     const controller = new AbortController();
     setAbortController(controller);
 
+    // A cancelled command may still finish in the background; nothing it does shows up any more
+    const dispatchUnlessCancelled = (action: AppAction): void => {
+      if (!controller.signal.aborted) dispatch(action);
+    };
+
     try {
-      await routeCommand(trimmed, dispatch);
+      await routeCommand(trimmed, dispatchUnlessCancelled, controller.signal);
     } catch (error) {
       if ((error as Error).name !== 'AbortError') {
-        dispatch({
+        dispatchUnlessCancelled({
           type: 'APPEND_OUTPUT',
           block: createErrorBlock(
-            (error as Error).message || 'An error occurred',
+            describeDatabaseError(error) ?? ((error as Error).message || 'An error occurred'),
             undefined,
             [error instanceof AIProviderError ? 'setup' : 'help']
           ),
         });
       }
     } finally {
-      dispatch({ type: 'STOP_PROCESSING' });
-      setAbortController(null);
+      if (!controller.signal.aborted) {
+        dispatch({ type: 'STOP_PROCESSING' });
+        setAbortController(null);
+      }
     }
-  }, [dispatch, onSetup]);
+  }, [dispatch, onSetup, clearScreen, state.ui.liveSymbols]);
 
-  const modelLabel = getActiveModelLabel();
-  const modelName = modelLabel ?? 'no AI key (type setup)';
+  const modelName = getActiveModelLabel() ?? 'no AI yet (type setup)';
 
   return (
     <InkBox flexDirection="column" width="100%">
-      {state.ui.showWelcome && state.output.blocks.length === 0 && <WelcomeScreen version="1.0.0" hasAI={modelLabel !== null} />}
-      <OutputStream blocks={state.output.blocks} streamingContent={state.output.streamingContent} isStreaming={state.output.isStreaming} />
-      {state.processing.isProcessing && !state.output.isStreaming && (
-        <ProcessingIndicator operation={state.processing.currentOperation || 'Processing...'} />
+      {state.ui.showWelcome && state.output.blocks.length === 0 && (
+        <WelcomeScreen version={version} hasAI={isAIAvailable()} />
       )}
-      {state.output.isStreaming && state.output.streamingContent && (
-        <InkBox marginTop={1} marginLeft={2}>
-          <StreamingText content={state.output.streamingContent} complete={false} />
-        </InkBox>
+      <OutputStream blocks={state.output.blocks} streamingContent={state.output.streamingContent} isStreaming={state.output.isStreaming} />
+      {state.ui.liveSymbols && <LiveModeView symbols={state.ui.liveSymbols} onExit={clearScreen} />}
+      {state.processing.isProcessing && (
+        <ProcessingIndicator operation={state.processing.currentOperation || 'Processing...'} />
       )}
       <InkBox marginTop={1} />
       <CommandInput onSubmit={handleSubmit} disabled={state.processing.isProcessing} modelName={modelName} showBorder={true} showHints={true} width="terminal" />
-      <StatusBar modelName={modelName} isProcessing={state.processing.isProcessing} />
     </InkBox>
   );
 }
 
-async function routeCommand(command: string, dispatch: React.Dispatch<any>): Promise<void> {
-  const trimmed = command.trim().toLowerCase();
-  const originalCommand = command.trim();
+type Dispatch = (action: AppAction) => void;
+
+async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSignal): Promise<void> {
+  const originalCommand = withoutWatchlistPhrase(command.trim(), isFamiliarSymbol);
+  const trimmed = originalCommand.toLowerCase();
   const parts = trimmed.split(/\s+/);
   const cmd = parts[0];
+  const show = (block: OutputBlock): void => dispatch({ type: 'APPEND_OUTPUT', block });
+
+  // Holdings read like sentences, so they come first
+  const newHolding = parseNewHolding(originalCommand);
+  if (newHolding) {
+    show('problem' in newHolding ? createErrorBlock(newHolding.problem) : await saveHolding(newHolding, signal));
+    return;
+  }
+  const holdingsToRemove = parseHoldingRemoval(originalCommand);
+  if (holdingsToRemove) {
+    show('problem' in holdingsToRemove ? createErrorBlock(holdingsToRemove.problem) : removeHoldings(holdingsToRemove));
+    return;
+  }
+
+  if (isSentence(originalCommand)) {
+    await askAI(originalCommand, dispatch, signal);
+    return;
+  }
 
   // Track refreshable commands for 'r' shortcut
   if (REFRESHABLE_COMMANDS.includes(cmd)) {
@@ -232,17 +324,12 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
   }
 
   // Utility commands
-  if (cmd === 'clear' || cmd === 'home') {
-    dispatch({ type: 'CLEAR_OUTPUT' });
-    return;
-  }
-
   if (cmd === 'help' || cmd === '?') {
     dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<HelpScreen />) });
     return;
   }
 
-  if (cmd === 'quit' || cmd === 'q' || cmd === 'exit') {
+  if (['quit', 'q', 'exit'].includes(trimmed)) {
     process.exit(0);
   }
 
@@ -251,48 +338,41 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
     try {
       const brief = await getMarketBrief();
       dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<MarketBriefView brief={brief} />) });
-    } catch {
-      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock('Failed to load market brief', ['Check network connection']) });
+    } catch (error) {
+      show(createFailureBlock('Failed to load market brief', error));
     }
     return;
   }
 
   // Pulse
   if (cmd === 'pulse') {
-    if (parts[1] === 'config') {
-      const config = getPulseConfig();
-      dispatch({
-        type: 'APPEND_OUTPUT',
-        block: createTextBlock(
-          `Pulse Configuration:\n` +
-          `  Index Drop Alert: ${config.indexDropThreshold}%\n` +
-          `  Index Rise Alert: ${config.indexRiseThreshold}%\n` +
-          `  VIX Alert: ${config.vixThreshold}\n` +
-          `  Mover Threshold: ${config.moverThreshold}%\n` +
-          `  Top Movers: ${config.topMoversCount}`,
-          'info'
-        ),
-      });
-    } else if (parts[1] === 'set' && parts[2] && parts[3]) {
-      const key = parts[2];
-      const value = parseFloat(parts[3]);
-      if (!isNaN(value)) {
-        const updates: any = {};
-        if (key === 'vix') updates.vixThreshold = value;
-        else if (key === 'drop') updates.indexDropThreshold = value;
-        else if (key === 'rise') updates.indexRiseThreshold = value;
-        else if (key === 'mover') updates.moverThreshold = value;
-        if (Object.keys(updates).length > 0) {
-          updatePulseConfig(updates);
-          dispatch({ type: 'APPEND_OUTPUT', block: createTextBlock(`Updated ${key} to ${value}`, 'success') });
-        }
+    if (['config', 'set'].includes(parts[1]) && parts[2]) {
+      const setting = parsePulseSetting(parts[2], parts[3]);
+      if ('problem' in setting) {
+        show(createErrorBlock(setting.problem, PULSE_HELP));
+        return;
       }
+      updatePulseConfig(setting.updates);
+      show(createTextBlock(`Updated ${parts[2]} to ${parts[3]}`, 'success'));
+    } else if (parts[1] === 'set') {
+      show(createErrorBlock('Say what to change', PULSE_HELP));
+    } else if (parts[1] === 'config') {
+      const config = getPulseConfig();
+      show(createTextBlock(
+        `Pulse Configuration:\n` +
+        `  drop    ${config.indexDropThreshold}%  Index Drop Alert\n` +
+        `  rise    ${config.indexRiseThreshold}%  Index Rise Alert\n` +
+        `  vix     ${config.vixThreshold}  VIX Alert\n` +
+        `  mover   ${config.moverThreshold}%  Mover Threshold\n\n` +
+        `Change one with: pulse set vix 25`,
+        'info'
+      ));
     } else {
       try {
         const pulse = await getMarketPulse();
         dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<MarketPulseView pulse={pulse} />) });
-      } catch {
-        dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock('Failed to load market pulse', ['Check network connection']) });
+      } catch (error) {
+        show(createFailureBlock('Failed to load market pulse', error));
       }
     }
     return;
@@ -316,8 +396,8 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
         getAsciiLogo(stockCmd.symbol, profile.website),
       ]);
       dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<StockProfile profile={profile} quickTake={quickTake} aiError={aiError} relatedStocks={relatedStocks} timeframe={stockCmd.timeframe} logo={logo} />) });
-    } catch {
-      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock(`Failed to load ${stockCmd.symbol}`, ['Check network connection']) });
+    } catch (error) {
+      show(createFailureBlock(`Failed to load ${stockCmd.symbol}`, error));
     }
     return;
   }
@@ -325,28 +405,34 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
   // Compare stocks
   const stockCompareSymbols = parseStockCompareCommand(originalCommand);
   if (stockCompareSymbols) {
+    if (stockCompareSymbols.length < 2 || stockCompareSymbols.length > MAX_STOCKS) {
+      show(createErrorBlock(`Compare 2 to ${MAX_STOCKS} different stocks at a time`, ['For example: cs AAPL MSFT NVDA']));
+      return;
+    }
     try {
       const stocks = await compareStocks(stockCompareSymbols);
-      if (stocks.length === 0) {
-        dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock('No valid stocks found', ['Check the symbols']) });
-        return;
-      }
-      dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<StockComparisonView stocks={stocks} />) });
-    } catch {
-      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock('Failed to compare stocks', ['Check network connection']) });
+      const found = stocks.map(stock => stock.symbol);
+      const missing = stockCompareSymbols.filter(symbol => !found.includes(symbol));
+      if (missing.length > 0) show(createErrorBlock(`Symbol not found: ${missing.join(', ')}`, ['Check the spelling']));
+      if (found.length < 2) return;
+
+      lastComparison = { symbols: found, type: 'stocks' };
+      show(createComponentBlock(<StockComparisonView stocks={stocks} />));
+    } catch (error) {
+      show(createFailureBlock('Failed to compare stocks', error));
     }
     return;
   }
 
   // News
   if (cmd === 'n' || cmd === 'news') {
-    const symbol = parts[1]?.toUpperCase();
+    const symbols = parts.length > 1 ? splitList(parts.slice(1).join(' ')).map(toSymbol) : undefined;
     try {
-      const articles = await getNewsFeed(symbol ? [symbol] : undefined);
+      const articles = await getNewsFeed(symbols);
       lastNewsArticles = articles;
-      dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<NewsFeed articles={articles} symbols={symbol ? [symbol] : undefined} />) });
-    } catch {
-      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock('Failed to load news', ['Check network connection']) });
+      show(createComponentBlock(<NewsFeed articles={articles} symbols={symbols} />));
+    } catch (error) {
+      show(createFailureBlock('Failed to load news', error));
     }
     return;
   }
@@ -377,7 +463,7 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
     try {
       const symbols = getWatchlist();
       if (symbols.length === 0) {
-        dispatch({ type: 'APPEND_OUTPUT', block: createTextBlock('Watchlist is empty. Use "add SYMBOL" to add stocks.', 'info') });
+        dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<WatchlistView quotes={[]} />) });
         return;
       }
       const [quotes, calendar] = await Promise.all([
@@ -385,8 +471,8 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
         getEventsCalendar(symbols),
       ]);
       dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<WatchlistView quotes={quotes} calendar={calendar} />) });
-    } catch {
-      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock('Failed to load watchlist', ['Check network connection']) });
+    } catch (error) {
+      show(createFailureBlock('Failed to load watchlist', error));
     }
     return;
   }
@@ -396,33 +482,59 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
     try {
       const portfolio = await getPortfolio();
       dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<PortfolioView portfolio={portfolio} />) });
-    } catch {
-      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock('Failed to load portfolio', ['Check network connection']) });
+    } catch (error) {
+      show(createFailureBlock('Failed to load portfolio', error));
     }
     return;
   }
 
   // Add to watchlist
   if (cmd === 'add') {
-    const symbol = parts[1]?.toUpperCase();
-    if (symbol) {
-      addToWatchlist([symbol]);
-      dispatch({ type: 'APPEND_OUTPUT', block: createTextBlock(`Added ${symbol} to watchlist`, 'success') });
-    } else {
-      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock('Missing symbol', ['Usage: add AAPL']) });
+    const words = splitList(parts.slice(1).join(' '));
+    if (words.length === 0) {
+      show(createErrorBlock('Missing symbol', ['Usage: add AAPL MSFT', 'For shares you own: add 10 AAPL at 150']));
+      return;
+    }
+
+    const symbols = [...new Set(words.filter(isSymbol).map(toSymbol))];
+    // Catch typos, but don't refuse a symbol just because it can't be checked right now
+    const missing = symbols.length > 0 ? await findUnknownSymbols(symbols).catch(() => null) : [];
+    signal.throwIfAborted();
+
+    const known = symbols.filter(symbol => !missing?.includes(symbol));
+    const added = addToWatchlist(known);
+    const alreadyThere = known.filter(symbol => !added.includes(symbol));
+    const unknown = [...words.filter(word => !isSymbol(word)), ...(missing ?? [])];
+
+    if (added.length > 0) {
+      const note = missing ? '' : '. The spelling could not be checked right now.';
+      show(createTextBlock(`Added ${added.join(', ')} to watchlist${note}`, 'success'));
+    }
+    if (alreadyThere.length > 0) show(createTextBlock(`Already on your watchlist: ${alreadyThere.join(', ')}`, 'info'));
+    if (unknown.length > 0) {
+      show(createErrorBlock(`Symbol not found: ${unknown.join(', ').toUpperCase()}`, [
+        'Use the ticker symbol, like NFLX for Netflix. It was not added.',
+        'For shares you own: add 10 AAPL at 150',
+      ]));
     }
     return;
   }
 
   // Remove from watchlist
   if (cmd === 'rm' || cmd === 'remove') {
-    const symbol = parts[1]?.toUpperCase();
-    if (symbol) {
-      removeFromWatchlist([symbol]);
-      dispatch({ type: 'APPEND_OUTPUT', block: createTextBlock(`Removed ${symbol} from watchlist`, 'success') });
-    } else {
-      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock('Missing symbol', ['Usage: rm AAPL']) });
+    const symbols = splitList(parts.slice(1).join(' ')).map(toSymbol);
+    if (symbols.length === 0) {
+      show(createErrorBlock('Missing symbol', ['Usage: rm AAPL', 'For shares you own: rm AAPL from portfolio']));
+      return;
     }
+
+    const removed = removeFromWatchlist(symbols);
+    const missing = symbols.filter(symbol => !removed.includes(symbol));
+    const owned = missing.filter(symbol => getHoldings().some(holding => holding.symbol === symbol));
+
+    if (removed.length > 0) show(createTextBlock(`Removed ${removed.join(', ')} from watchlist`, 'success'));
+    if (missing.length > 0) show(createTextBlock(`Not on your watchlist: ${missing.join(', ')}`, 'warning'));
+    if (owned.length > 0) show(createTextBlock(`To remove the shares you own: rm ${owned.join(' ')} from portfolio`, 'info'));
     return;
   }
 
@@ -442,8 +554,8 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
           return;
         }
         dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<ScreenerResultsView screener={results} />) });
-      } catch {
-        dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock('Failed to run screener', ['Try: screen help']) });
+      } catch (error) {
+        show(createFailureBlock('Failed to run screener', error));
       }
     }
     return;
@@ -471,8 +583,8 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
         return;
       }
       dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<EarningsReportView report={report} />) });
-    } catch {
-      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock('Failed to generate earnings report', ['Check network connection']) });
+    } catch (error) {
+      show(createFailureBlock('Failed to generate earnings report', error));
     }
     return;
   }
@@ -483,12 +595,12 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
     try {
       const etf = await getETFProfile(etfSymbol);
       if (!etf) {
-        dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock(`ETF not found: ${etfSymbol}`, ['Check the symbol']) });
+        dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock(`ETF not found: ${etfSymbol}`, [`For a company, use: s ${etfSymbol}`]) });
         return;
       }
       dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<ETFProfileView etf={etf} />) });
-    } catch {
-      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock(`Failed to load ${etfSymbol}`, ['Check network connection']) });
+    } catch (error) {
+      show(createFailureBlock(`Failed to load ${etfSymbol}`, error));
     }
     return;
   }
@@ -496,23 +608,31 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
   // Compare ETFs
   const compareSymbols = parseCompareCommand(originalCommand);
   if (compareSymbols) {
+    if (compareSymbols.length < 2 || compareSymbols.length > MAX_FUNDS) {
+      show(createErrorBlock(`Compare 2 to ${MAX_FUNDS} different funds at a time`, ['For example: compare VTI VOO SPY']));
+      return;
+    }
     try {
       const etfs = await compareETFs(compareSymbols);
-      if (etfs.length === 0) {
-        dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock('No valid ETFs found', ['Check the symbols']) });
-        return;
+      const found = etfs.map(etf => etf.symbol);
+      const missing = compareSymbols.filter(symbol => !found.includes(symbol));
+      if (missing.length > 0) {
+        show(createErrorBlock(`Not a fund: ${missing.join(', ')}`, [`To compare stocks, use: cs ${compareSymbols.join(' ')}`]));
       }
-      dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<ETFComparisonView etfs={etfs} />) });
-    } catch {
-      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock('Failed to compare ETFs', ['Check network connection']) });
+      if (found.length < 2) return;
+
+      lastComparison = { symbols: found, type: 'etfs' };
+      show(createComponentBlock(<ETFComparisonView etfs={etfs} />));
+    } catch (error) {
+      show(createFailureBlock('Failed to compare ETFs', error));
     }
     return;
   }
 
   // SEC Filings
   if (cmd === 'filings' || cmd === 'sec') {
-    const symbol = parts[1]?.toUpperCase();
-    const subCmd = parts[2]?.toLowerCase();
+    const symbol = parts[1] ? toSymbol(parts[1]) : undefined;
+    const subCmd = parts[2];
 
     if (!symbol) {
       dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock('Missing symbol', ['Usage: filings AAPL', 'Usage: filings AAPL search <query>', 'Usage: filings AAPL risks']) });
@@ -531,23 +651,23 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
             `Filing Search: ${symbol}\n` +
             String.fromCharCode(0x2500).repeat(40) + '\n\n' +
             `No results found for "${query}"\n\n` +
-            'Tip: Use "filings AAPL cache" to index filings first.',
+            `Tip: Use "filings ${symbol} cache" to index filings first.`,
             'warning'
           ),
         });
       } else {
         const output = results.map((r, i) => {
-          const preview = r.content.substring(0, 200).replace(/\n/g, ' ') + '...';
+          const preview = previewAround(r.content, query);
           return `${i + 1}. [${r.form}] ${r.sectionName} (${r.filingDate})\n   ${preview}`;
         }).join('\n\n');
 
         dispatch({
           type: 'APPEND_OUTPUT',
           block: createTextBlock(
-            `Filing Search: ${symbol} - "${query}"\n` +
+            `Filing Search: ${symbol} - ${query}\n` +
             String.fromCharCode(0x2500).repeat(40) + '\n\n' +
             output + '\n\n' +
-            `Found ${results.length} matching chunks.`,
+            `Found ${results.length} matching passages.`,
             'normal'
           ),
         });
@@ -557,7 +677,7 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
 
     // filings <SYM> risks
     if (subCmd === 'risks') {
-      const results = compareRiskFactors(symbol, 5);
+      const results = compareRiskFactors(symbol);
 
       if (results.length === 0) {
         dispatch({
@@ -566,7 +686,7 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
             `Risk Factors: ${symbol}\n` +
             String.fromCharCode(0x2500).repeat(40) + '\n\n' +
             'No risk factors found.\n\n' +
-            'Tip: Use "filings AAPL cache" to index filings first.',
+            `Tip: Use "filings ${symbol} cache" to index filings first.`,
             'warning'
           ),
         });
@@ -598,12 +718,9 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
         let cached = 0;
 
         for (const filing of filings.slice(0, 5)) { // Cache up to 5 most recent
+          signal.throwIfAborted();
           try {
-            const text = await getFilingText({
-              form: filing.form,
-              filingDate: filing.filingDate,
-              fileUrl: filing.fileUrl,
-            } as any);
+            const text = await getFilingText(filing, Infinity);
 
             if (text) {
               processAndStoreFiling(
@@ -623,6 +740,11 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
           }
         }
 
+        if (cached === 0) {
+          show(createErrorBlock(`No filings could be cached for ${symbol}`, [`See what there is: filings ${symbol}`]));
+          return;
+        }
+
         const stats = getSearchStats();
         dispatch({
           type: 'APPEND_OUTPUT',
@@ -630,13 +752,13 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
             `Filing Cache: ${symbol}\n` +
             String.fromCharCode(0x2500).repeat(40) + '\n\n' +
             `Cached ${cached} filings.\n\n` +
-            `Total indexed: ${stats.filingCount} filings, ${stats.chunkCount} chunks\n` +
+            `Total indexed: ${stats.filingCount} filings, ${stats.chunkCount} passages\n` +
             `Symbols: ${stats.symbolCount}`,
             'success'
           ),
         });
-      } catch {
-        dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock(`Failed to cache filings for ${symbol}`, ['Check network connection']) });
+      } catch (error) {
+        show(createFailureBlock(`Failed to cache filings for ${symbol}`, error));
       }
       return;
     }
@@ -653,13 +775,13 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
             `Filing Stats: ${symbol}\n` +
             String.fromCharCode(0x2500).repeat(40) + '\n\n' +
             'No filings cached for this symbol.\n\n' +
-            'Use "filings AAPL cache" to index filings.',
+            `Use "filings ${symbol} cache" to index filings.`,
             'info'
           ),
         });
       } else {
         const output = processed.map(f =>
-          `  ${f.form.padEnd(8)} ${f.filingDate}  (${f.chunkCount} chunks)`
+          `  ${f.form.padEnd(8)} ${f.filingDate}  (${f.chunkCount} passages)`
         ).join('\n');
 
         dispatch({
@@ -668,7 +790,7 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
             `Filing Stats: ${symbol}\n` +
             String.fromCharCode(0x2500).repeat(40) + '\n\n' +
             `Cached filings:\n${output}\n\n` +
-            `Global: ${stats.filingCount} filings, ${stats.chunkCount} chunks across ${stats.symbolCount} symbols`,
+            `Global: ${stats.filingCount} filings, ${stats.chunkCount} passages across ${stats.symbolCount} symbols`,
             'info'
           ),
         });
@@ -685,8 +807,8 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
       lastFilings = filings.map(f => ({ symbol, type: f.form, date: f.filingDate, url: f.fileUrl, description: f.description }));
       lastFilingsSymbol = symbol;
       dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<FilingsListView symbol={symbol} filings={filings} companyInfo={companyInfo} />) });
-    } catch {
-      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock(`Failed to load filings for ${symbol}`, ['Check network connection']) });
+    } catch (error) {
+      show(createFailureBlock(`Failed to load filings for ${symbol}`, error));
     }
     return;
   }
@@ -696,11 +818,10 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
     const num = parseInt(parts[1], 10);
     if (!isNaN(num) && num > 0 && num <= lastFilings.length) {
       const filing = lastFilings[num - 1];
-      dispatch({ type: 'APPEND_OUTPUT', block: createTextBlock(`Loading filing ${filing.type}...`, 'info') });
       try {
         const text = await getFilingText({ form: filing.type, filingDate: filing.date, fileUrl: filing.url } as any);
         if (text) {
-          dispatch({ type: 'APPEND_OUTPUT', block: createTextBlock(text.substring(0, 3000) + (text.length > 3000 ? '\n\n[Truncated...]' : ''), 'normal') });
+          dispatch({ type: 'APPEND_OUTPUT', block: createTextBlock(text.substring(0, MAX_FILING_CHARS) + (text.length > MAX_FILING_CHARS ? `\n\nRead the rest at ${filing.url}` : ''), 'normal') });
         } else {
           dispatch({ type: 'APPEND_OUTPUT', block: createTextBlock(`Could not fetch filing. Visit: ${filing.url}`, 'warning') });
         }
@@ -735,8 +856,8 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
         return;
       }
       dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<FinancialsView statements={statements} statementType={financialsResult.type} />) });
-    } catch {
-      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock(`Failed to load financials for ${financialsResult.symbol}`, ['Check network connection']) });
+    } catch (error) {
+      show(createFailureBlock(`Failed to load financials for ${financialsResult.symbol}`, error));
     }
     return;
   }
@@ -751,50 +872,124 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
         return;
       }
       dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<HistoryView analysis={analysis} />) });
-    } catch {
-      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock(`Failed to load history for ${historyResult.symbol}`, ['Check network connection']) });
+    } catch (error) {
+      show(createFailureBlock(`Failed to load history for ${historyResult.symbol}`, error));
     }
     return;
   }
 
   // Options command
   if (cmd === 'options' || cmd === 'chain') {
-    const symbol = parts[1]?.toUpperCase();
-    if (symbol) {
+    const symbol = parts[1] ? toSymbol(parts[1]) : undefined;
+    const expiry = parts[2];
+    if (!symbol || (expiry && !/^\d{4}-\d{2}-\d{2}$/.test(expiry))) {
+      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock('Usage: options AAPL, or chain AAPL 2027-01-15') });
+      return;
+    }
+
+    if (cmd === 'options') {
+      const overview = await getOptionsOverview(symbol);
       dispatch({
         type: 'APPEND_OUTPUT',
-        block: createTextBlock(
-          `Options for ${symbol}\n` +
-          '─'.repeat(40) + '\n\n' +
-          'Options data is available. Use the CLI version for full options chain display.\n' +
-          'Run: npm run cli\n\n' +
-          'Commands:\n' +
-          `  options ${symbol}           Options overview\n` +
-          `  chain ${symbol} [expiry]    Full chain with Greeks`,
-          'info'
-        ),
+        block: overview
+          ? createComponentBlock(<OptionsOverviewView overview={overview} />)
+          : createErrorBlock(`No options found for ${symbol}`, ['Check the symbol. Not every stock has options.']),
       });
-    } else {
-      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock('Missing symbol', ['Usage: options AAPL']) });
+      return;
     }
+
+    const chain = await getOptionsChain(symbol, expiry);
+    dispatch({
+      type: 'APPEND_OUTPUT',
+      block: chain
+        ? createComponentBlock(<OptionsChainView chain={chain} />)
+        : createErrorBlock(`No options found for ${symbol}`, ['Check the symbol. Not every stock has options.']),
+    });
     return;
   }
 
   // Crypto command
   if (cmd === 'crypto' || cmd === 'c') {
-    const symbol = parts[1]?.toUpperCase();
+    // An outage throws an error written for the user
+    if (parts[1]) {
+      const symbol = parts[1].toUpperCase();
+      const profile = await getCryptoProfile(symbol);
+      show(profile
+        ? createComponentBlock(<CryptoProfileView profile={profile} />)
+        : createErrorBlock(`Unknown coin: ${symbol}`, ['Check the symbol, e.g. c BTC']));
+      return;
+    }
+
+    show(createComponentBlock(<CryptoListView quotes={await getTopCryptos(50)} />));
+    return;
+  }
+
+  // Saved comparison groups
+  if (cmd === 'groups' || cmd === 'group') {
+    const [, action = 'list', name] = parts;
+
+    if (action === 'save' && name) {
+      if (!lastComparison) {
+        dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock('Nothing to save yet', ['Compare stocks first: cs AAPL MSFT']) });
+        return;
+      }
+      if (getGroup(name)) {
+        dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock(`There is already a group called "${name}"`, [`Remove it first: group rm ${name}`]) });
+        return;
+      }
+      createGroup(name, lastComparison.symbols, lastComparison.type);
+      dispatch({ type: 'APPEND_OUTPUT', block: createTextBlock(`Saved ${lastComparison.symbols.join(', ')} as "${name}"`, 'success') });
+      return;
+    }
+
+    if (action === 'load' && name) {
+      const group = getGroup(name);
+      if (!group) {
+        dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock(`No group called "${name}"`, ['Type "groups" to see yours']) });
+        return;
+      }
+      await routeCommand(`${group.type === 'etfs' ? 'compare' : 'cs'} ${group.members.join(' ')}`, dispatch, signal);
+      return;
+    }
+
+    if ((action === 'rm' || action === 'delete') && name) {
+      dispatch({
+        type: 'APPEND_OUTPUT',
+        block: deleteGroup(name)
+          ? createTextBlock(`Removed group "${name}"`, 'success')
+          : createErrorBlock(`No group called "${name}"`, ['Type "groups" to see yours']),
+      });
+      return;
+    }
+
+    const groups = getAllGroups();
+    const list = groups.map(group => `  ${group.name.padEnd(16)} ${group.members.join(', ')}`).join('\n');
     dispatch({
       type: 'APPEND_OUTPUT',
       block: createTextBlock(
-        'Cryptocurrency\n' +
-        '─'.repeat(40) + '\n\n' +
-        'Crypto data is available via CoinGecko (free, no API key).\n' +
-        'Use the CLI version for full crypto display.\n' +
-        'Run: npm run cli\n\n' +
-        'Commands:\n' +
-        '  crypto        Top 50 cryptocurrencies\n' +
-        '  c BTC         Bitcoin profile\n' +
-        '  c ETH         Ethereum profile',
+        groups.length > 0
+          ? `Saved groups\n${list}\n\nOpen one with: group load ${groups[0].name}`
+          : 'No saved groups yet. Compare stocks (cs AAPL MSFT), then type: group save tech',
+        'info'
+      ),
+    });
+    return;
+  }
+
+  // Command history
+  if (cmd === 'history') {
+    const count = parseCount(parts[1], 20);
+    if (count === null) {
+      show(createErrorBlock(`Can't list "${parts[1]}" commands`, [COUNT_HELP, 'For a company: hist AAPL']));
+      return;
+    }
+    const commands = getHistory(count).reverse();
+    dispatch({
+      type: 'APPEND_OUTPUT',
+      block: createTextBlock(
+        commands.length > 0
+          ? `Recent commands (press the up arrow to reuse one)\n${commands.map(entry => `  ${entry.command}`).join('\n')}`
+          : 'No commands yet',
         'info'
       ),
     });
@@ -808,11 +1003,10 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
 
     // alert webhook add <url>
     if (subCmd === 'webhook' && parts[2]?.toLowerCase() === 'add' && parts[3]) {
-      const url = parts[3];
-      const name = parts.slice(4).join(' ') || undefined;
+      const [url, ...nameWords] = originalCommand.split(/\s+/).slice(3);
+      const name = nameWords.join(' ') || undefined;
 
       try {
-        new URL(url); // Validate URL format
         const webhook = addWebhook(url, name);
         dispatch({
           type: 'APPEND_OUTPUT',
@@ -826,11 +1020,11 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
             'success'
           ),
         });
-      } catch {
-        dispatch({
-          type: 'APPEND_OUTPUT',
-          block: createErrorBlock('Invalid URL format', ['Example: alert webhook add https://example.com/hook']),
-        });
+      } catch (error) {
+        show(createErrorBlock(
+          describeDatabaseError(error) ?? (error as Error).message,
+          ['Example: alert webhook add https://example.com/hook']
+        ));
       }
       return;
     }
@@ -1035,7 +1229,6 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
   // Export command
   if (cmd === 'export') {
     const target = parts[1]?.toLowerCase();
-    const limitArg = parts[2] ? parseInt(parts[2], 10) : undefined;
 
     if (!target) {
       dispatch({
@@ -1070,9 +1263,15 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
         result = exportPreferencesJSON();
         break;
       case 'history':
-      case 'hist':
-        result = exportHistoryCSV(limitArg || 100);
+      case 'hist': {
+        const count = parseCount(parts[2], 100);
+        if (count === null) {
+          show(createErrorBlock(`Can't export "${parts[2]}" commands`, [COUNT_HELP]));
+          return;
+        }
+        result = exportHistoryCSV(count);
         break;
+      }
       default:
         dispatch({
           type: 'APPEND_OUTPUT',
@@ -1107,7 +1306,7 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
   // Live mode command
   if (cmd === 'live') {
     // Get symbols from command or default to watchlist
-    let symbols: string[] = parts.slice(1).map(s => s.toUpperCase());
+    let symbols = [...new Set(splitList(parts.slice(1).join(' ')).map(toSymbol))];
 
     if (symbols.length === 0) {
       // Use watchlist symbols (getWatchlist returns string[])
@@ -1134,10 +1333,7 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
     // Track as refreshable command
     lastRefreshableCommand = originalCommand;
 
-    dispatch({
-      type: 'APPEND_OUTPUT',
-      block: createComponentBlock(<LiveModeView symbols={symbols} />),
-    });
+    dispatch({ type: 'SET_LIVE', symbols });
     return;
   }
 
@@ -1150,43 +1346,28 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
     return;
   }
 
-  // Cost command
-  if (cmd === 'cost') {
-    dispatch({
-      type: 'APPEND_OUTPUT',
-      block: createTextBlock(
-        'AI Cost Tracking\n' +
-        '─'.repeat(40) + '\n\n' +
-        'Cost tracking monitors AI token usage.\n' +
-        'Use the CLI version for detailed cost breakdown.\n' +
-        'Run: npm run cli',
-        'info'
-      ),
-    });
-    return;
-  }
-
   // Tutorial command
   if (cmd === 'tutorial') {
     dispatch({
       type: 'APPEND_OUTPUT',
       block: createTextBlock(
-        'Interactive Tutorial\n' +
-        '====================\n\n' +
-        'Welcome to DevFolio! Here are the key commands to get started:\n\n' +
-        '  1. Watchlist (w)        - Track your favorite stocks\n' +
-        '  2. Stock Profile (s)    - Get detailed stock info: s AAPL\n' +
-        '  3. Options (options)    - View options chains: options AAPL\n' +
-        '  4. Crypto (crypto)      - Top 50 cryptocurrencies\n' +
-        '  5. AI Chat              - Just type naturally!\n' +
-        '  6. Alerts (alerts)      - View price alerts\n\n' +
+        'Getting started\n\n' +
+        '  1. Watchlist (w)        - Track your favorite stocks: add AAPL MSFT\n' +
+        '  2. Portfolio (p)        - Add shares you own, no AI needed: add 10 AAPL at 150\n' +
+        '  3. Stock Profile (s)    - Get detailed stock info: s AAPL\n' +
+        '  4. Options (options)    - View options chains: options AAPL\n' +
+        '  5. Crypto (crypto)      - Top 50 cryptocurrencies\n' +
+        '  6. AI Chat              - Just type naturally!\n' +
+        '  7. Alerts (alerts)      - Send alerts to a webhook\n\n' +
         'More commands:\n' +
-        '  b, brief      AI market analysis\n' +
-        '  r AAPL        Research report\n' +
-        '  cs AAPL MSFT  Compare stocks\n' +
-        '  fin AAPL      Financial statements\n' +
-        '  live          10-second quote refresh\n' +
-        '  help          See all commands\n\n' +
+        '  b, brief          AI market analysis\n' +
+        '  r AAPL            Research report\n' +
+        '  cs AAPL MSFT      Compare 2 to 4 stocks\n' +
+        '  compare VTI VOO   Compare 2 or 3 ETFs\n' +
+        '  fin AAPL          Financial statements\n' +
+        '  live              Prices that refresh on their own\n' +
+        '  pulse set vix 25  Change a limit: vix, drop, rise, mover\n' +
+        '  help              See all commands\n\n' +
         'Try: s AAPL to see a stock profile!',
         'info'
       ),
@@ -1194,27 +1375,78 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
     return;
   }
 
-  // Check if this looks like natural language before suggesting commands
-  // This prevents "why is tech up?" from being treated as a typo of "why" command
-  if (!isNaturalLanguageInput(originalCommand)) {
-    // Check for similar commands before falling back to AI
-    const suggestions = findSimilarCommands(cmd, KNOWN_COMMANDS, 2);
-    if (suggestions.length > 0) {
-      dispatch({
-        type: 'APPEND_OUTPUT',
-        block: createTextBlock(
-          `Unknown command "${cmd}". Did you mean: ${suggestions.join(', ')}?\n` +
-          `Or type your question in natural language for AI assistance.`,
-          'warning'
-        ),
-      });
+  // A symbol on its own opens the stock. Lowercase words may be a typo or a greeting, so only familiar ones count.
+  if (parts.length === 1 && isSymbol(originalCommand) && !KNOWN_COMMANDS.includes(cmd)) {
+    const symbol = toSymbol(originalCommand);
+    const isTypedAsTicker = originalCommand === originalCommand.toUpperCase() || /[.=^\d]/.test(originalCommand);
+    if (isFamiliarSymbol(symbol) || (isTypedAsTicker && await getQuote(symbol).catch(() => null))) {
+      await routeCommand(`s ${symbol}`, dispatch, signal);
       return;
     }
   }
 
-  // General query - send to AI agent
-  const response = await chat(command);
-  dispatch({ type: 'APPEND_OUTPUT', block: createTextBlock(response.message, 'normal') });
+  // Check if this looks like natural language before suggesting commands
+  // This prevents "why is tech up?" from being treated as a typo of "why" command
+  if (!isNaturalLanguageInput(originalCommand)) {
+    // A real command that got this far is missing something
+    const usage = usageFor(cmd);
+    if (usage.length > 0) {
+      show(createErrorBlock(`Can't run "${originalCommand}"`, usage.map(line => `Usage: ${line}`)));
+      return;
+    }
+
+    // Check for similar commands before falling back to AI
+    const suggestions = findSimilarCommands(cmd, KNOWN_COMMANDS, 2);
+    if (suggestions.length > 0) {
+      const stockHint = parts.length === 1 && isSymbol(cmd) ? `For the stock, type: s ${toSymbol(cmd)}\n` : '';
+      show(createTextBlock(
+        `Unknown command "${cmd}". Did you mean: ${suggestions.join(', ')}?\n` +
+        stockHint +
+        `Or type your question in natural language for AI assistance.`,
+        'warning'
+      ));
+      return;
+    }
+  }
+
+  await askAI(originalCommand, dispatch, signal);
+}
+
+async function saveHolding({ symbol, shares, price }: NewHolding, signal: AbortSignal): Promise<OutputBlock> {
+  let quote;
+  try {
+    quote = await getQuote(symbol);
+  } catch (error) {
+    return createFailureBlock(`Could not check ${symbol}, so nothing was saved`, error);
+  }
+  signal.throwIfAborted();
+  if (!quote) {
+    return createErrorBlock(`Symbol not found: ${symbol}`, ['Use the ticker symbol, like NFLX for Netflix. Nothing was saved.']);
+  }
+
+  addHolding(symbol, shares, price);
+  return createTextBlock(
+    `Added ${formatShares(shares)} ${symbol} at ${formatMoney(price, quote.currency)} to your portfolio. Type p to see it.`,
+    'success'
+  );
+}
+
+function removeHoldings(symbols: string[]): OutputBlock {
+  const removed = symbols.flatMap(removeHoldingsOf);
+  const missing = symbols.filter(symbol => !removed.some(holding => holding.symbol === symbol));
+  const lines = [
+    ...removed.map(({ symbol, shares, costBasis }) =>
+      `Removed ${formatShares(shares)} ${symbol} from your portfolio. To put it back: add ${shares} ${symbol} at ${costBasis}`),
+    ...(missing.length > 0 ? [`Not in your portfolio: ${missing.join(', ')}`] : []),
+  ];
+  return createTextBlock(lines.join('\n'), removed.length > 0 ? 'success' : 'warning');
+}
+
+const formatShares = (shares: number): string => shares.toLocaleString('en-US', { maximumFractionDigits: 8 });
+
+async function askAI(question: string, dispatch: Dispatch, signal: AbortSignal): Promise<void> {
+  const response = await chat(question, { signal });
+  dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<AnswerText text={response.message} />) });
 
   // Show AI learning transparency - what preferences were learned
   if (response.learnedPreferences && response.learnedPreferences.length > 0) {

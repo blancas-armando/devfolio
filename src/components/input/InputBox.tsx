@@ -9,12 +9,21 @@ import React from 'react';
 import { Box as InkBox, Text } from 'ink';
 import { chars, borderStyle } from '../../design/borders.js';
 import { palette } from '../../design/tokens.js';
-import { width as widthConstants, getTerminalWidth } from '../../design/spacing.js';
+import { width as widthConstants } from '../../design/spacing.js';
+import { useWindowSize } from '../../design/useWindowSize.js';
+
+/** A number of columns, a standard size, or 'terminal' to follow the window */
+export type BoxWidth = number | 'compact' | 'standard' | 'full' | 'terminal';
+
+function useBoxWidth(width: BoxWidth): number {
+  const { columns } = useWindowSize();
+  if (typeof width === 'number') return width;
+  return width === 'terminal' ? columns : widthConstants[width];
+}
 
 export interface InputBoxProps {
   children: React.ReactNode;
-  /** Width of the box - use 'terminal' for full terminal width */
-  width?: number | 'compact' | 'standard' | 'full' | 'terminal';
+  width?: BoxWidth;
   /** Border color */
   borderColor?: string;
   /** Whether input is focused */
@@ -33,12 +42,7 @@ export function InputBox({
   prompt = '>',
   promptColor = palette.accent,
 }: InputBoxProps): React.ReactElement {
-  // Resolve width - 'terminal' uses full terminal width
-  const resolvedWidth = typeof width === 'number'
-    ? width
-    : width === 'terminal'
-    ? getTerminalWidth()
-    : widthConstants[width];
+  const resolvedWidth = useBoxWidth(width);
 
   const style = borderStyle.rounded;
   const focusColor = focused ? palette.borderFocus : borderColor;
@@ -97,8 +101,7 @@ export function MinimalInput({
 // Input area with status line below
 export interface InputAreaProps {
   children: React.ReactNode;
-  /** Width of the area - use 'terminal' for full terminal width */
-  width?: number | 'compact' | 'standard' | 'full' | 'terminal';
+  width?: BoxWidth;
   /** Status line content (left side) */
   statusLeft?: React.ReactNode;
   /** Status line content (right side) */
@@ -114,12 +117,7 @@ export function InputArea({
   statusRight,
   showBorder = true,
 }: InputAreaProps): React.ReactElement {
-  // Resolve width - 'terminal' uses full terminal width
-  const resolvedWidth = typeof width === 'number'
-    ? width
-    : width === 'terminal'
-    ? getTerminalWidth()
-    : widthConstants[width];
+  const resolvedWidth = useBoxWidth(width);
 
   return (
     <InkBox flexDirection="column" width={resolvedWidth}>

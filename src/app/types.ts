@@ -81,6 +81,8 @@ export interface UIState {
   lastNewsArticles: NewsItem[];
   lastFilings: Array<{ symbol: string; type: string; date: string; url: string }>;
   lastFilingsSymbol: string;
+  /** Symbols shown in live mode, null when it's off */
+  liveSymbols: string[] | null;
 }
 
 export interface AppState {
@@ -120,6 +122,7 @@ export type AppAction =
   | { type: 'ADD_MESSAGE'; message: Message }
   | { type: 'CLEAR_CHAT_HISTORY' }
   | { type: 'SHOW_WELCOME'; show: boolean }
+  | { type: 'SET_LIVE'; symbols: string[] | null }
   | { type: 'SET_LAST_NEWS'; articles: NewsItem[] }
   | { type: 'SET_LAST_FILINGS'; filings: UIState['lastFilings']; symbol: string }
   | { type: 'RESET_STATE' };
@@ -155,6 +158,7 @@ export const initialUIState: UIState = {
   lastNewsArticles: [],
   lastFilings: [],
   lastFilingsSymbol: '',
+  liveSymbols: null,
 };
 
 export const initialState: AppState = {
