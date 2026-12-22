@@ -6,7 +6,7 @@ export type CurrencyTotal = {
   value: number;
   gain: number;
   gainPercent: number;
-  /** Null when no holding has a price from today */
+  /** The latest session; null when every price is an old saved one */
   today: { change: number; percent: number } | null;
 };
 
@@ -15,10 +15,16 @@ export function inMajorUnit(amount: number, currency = 'USD'): number {
   return majorCurrency(currency) === currency ? amount : amount / 100;
 }
 
-/** Today's change against what it was worth at yesterday's close */
+/** The latest session's change against what it was worth at the close before */
 export function todaysPercent(value: number, dayChange: number): number {
   const yesterday = value - dayChange;
   return yesterday > 0 ? (dayChange / yesterday) * 100 : 0;
+}
+
+/** The day the changes are from: "today", "Fri close", or "last session" when it isn't the same for all */
+export function changeDay(holdings: Holding[]): string {
+  const [day, ...others] = new Set(holdings.filter(holding => holding.dayChange !== undefined).map(holding => holding.priceDay));
+  return day && others.length === 0 ? day : 'last session';
 }
 
 /** One total for each currency, because adding dollars to pounds means nothing */

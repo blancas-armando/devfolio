@@ -18,7 +18,7 @@ const ONE_SYMBOL_COMMANDS = [
   's', 'stock', 'r', 'report', 'research', 'e', 'earnings', 'fin', 'financials', 'why', 'etf', 'hist',
   'options', 'chain', 'filings', 'sec', 'news', 'n',
 ];
-const MANY_SYMBOL_COMMANDS = ['add', 'live', 'cs', 'compare'];
+const MANY_SYMBOL_COMMANDS = ['add', 'live', 'cs', 'comps', 'compare'];
 const REMOVE_COMMANDS = ['rm', 'remove'];
 
 /** Whole lines that could finish what was typed. What was already typed stays exactly as it is. */

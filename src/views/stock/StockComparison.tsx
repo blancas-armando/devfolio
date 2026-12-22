@@ -11,7 +11,8 @@ import type { CompanyProfile } from '../../services/market.js';
 import { Panel, PanelRow, Section } from '../../components/core/Panel/index.js';
 import { palette, semantic } from '../../design/tokens.js';
 import { symbols } from '../../design/symbols.js';
-import { formatLargeMoney, formatMoney, formatPercent, majorCurrency } from '../../utils/format.js';
+import { FinancialNotes } from './FinancialNotes.js';
+import { formatLargeMoney, formatMoment, formatMoney, formatPercent, majorCurrency } from '../../utils/format.js';
 
 export interface StockComparisonProps {
   stocks: CompanyProfile[];
@@ -110,6 +111,9 @@ export function StockComparisonView({ stocks }: StockComparisonProps): React.Rea
   const samePriceCurrency = new Set(stocks.map(stock => majorCurrency(stock.currency))).size === 1;
   const sameStatementCurrency = new Set(stocks.map(stock => stock.financialCurrency)).size === 1;
 
+  // The oldest price, so the time holds for all of them
+  const [oldest] = stocks.flatMap(stock => stock.asOfDate ?? []).sort((a, b) => a.getTime() - b.getTime());
+
   return (
     <Panel width={PANEL_WIDTH} title="Stock Comparison">
       <Row label="Symbol" stocks={stocks} cell={stock => <Text bold color={palette.text}>{stock.symbol}</Text>} />
@@ -133,11 +137,12 @@ export function StockComparisonView({ stocks }: StockComparisonProps): React.Rea
 
       <Section title="Financials">
         <NumberRow label="Revenue" stocks={stocks} value={s => s.revenue} format={formatStatement} best={sameStatementCurrency ? 'highest' : undefined} />
-        <NumberRow label="Rev Growth" stocks={stocks} value={s => s.revenueGrowth} format={formatPercentShort} best="highest" />
+        <NumberRow label="Qtr Revenue YoY" stocks={stocks} value={s => s.revenueGrowth} format={formatPercentShort} best="highest" />
         <NumberRow label="Gross Margin" stocks={stocks} value={s => s.grossMargin} format={formatPercentShort} best="highest" />
-        <NumberRow label="Op Margin" stocks={stocks} value={s => s.operatingMargin} format={formatPercentShort} best="highest" />
+        <NumberRow label="Op Margin" stocks={stocks} value={s => s.operatingMargin} format={(value, s) => `${formatPercentShort(value)}${s.isOperatingMarginAdjusted ? '*' : ''}`} best="highest" />
         <NumberRow label="Net Margin" stocks={stocks} value={s => s.profitMargin} format={formatPercentShort} best="highest" />
         <NumberRow label="EPS" stocks={stocks} value={s => s.eps} format={formatWhole} />
+        <FinancialNotes stocks={stocks} />
       </Section>
 
       <Section title="Balance Sheet">
@@ -152,7 +157,7 @@ export function StockComparisonView({ stocks }: StockComparisonProps): React.Rea
         <NumberRow label="Payout Ratio" stocks={stocks} value={s => s.payoutRatio} format={formatPercentShort} />
       </Section>
 
-      <Section title="Performance">
+      <Section title="Price Performance (without dividends)">
         <ChangeRow label="3M Return" stocks={stocks} value={s => s.threeMonthReturn} />
         <ChangeRow label="YTD Return" stocks={stocks} value={s => s.ytdReturn} />
         <NumberRow label="Beta" stocks={stocks} value={s => s.beta} format={formatRatio} />
@@ -169,7 +174,7 @@ export function StockComparisonView({ stocks }: StockComparisonProps): React.Rea
       {/* Footer */}
       <PanelRow>
         <Text color={palette.textTertiary}>
-          {symbols.star} best of the group {symbols.bullet} Data as of {new Date().toLocaleDateString()}
+          {symbols.star} best of the group{oldest && ` ${symbols.bullet} Prices as of ${formatMoment(oldest)}`}
         </Text>
       </PanelRow>
     </Panel>

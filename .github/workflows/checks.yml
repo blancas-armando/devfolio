@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [20, 24] # The oldest version DevFolio supports and the newest long-term one
+        node: [22, 24] # The oldest version DevFolio supports and the newest long-term one
     steps:
       - uses: actions/checkout@v7
         with:

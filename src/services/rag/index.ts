@@ -8,7 +8,7 @@
 export {
   processAndStoreFiling,
   getFilingStats,
-  isFilingProcessed,
+  getFilingId,
   detectSections,
   SECTIONS,
   type FilingMetadata,

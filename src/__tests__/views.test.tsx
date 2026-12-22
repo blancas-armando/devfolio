@@ -103,7 +103,7 @@ const mockStockProfile: CompanyProfile = {
   name: 'Apple Inc',
   description: 'Technology company',
   sector: 'Technology',
-  industry: 'Consumer Electronics',
+  industry: 'Consumer Electronics', industryKey: 'consumer-electronics',
   website: 'https://apple.com',
   employees: 150000,
   price: 180.50,
@@ -124,7 +124,7 @@ const mockStockProfile: CompanyProfile = {
   grossProfit: 165000000000,
   grossMargin: 43.5,
   operatingMargin: 30.2,
-  profitMargin: 25.3,
+  profitMargin: 25.3, returnOnEquity: 141,
   ebitda: 125000000000,
   netIncome: 95000000000,
   eps: 6.33,
@@ -243,9 +243,11 @@ describe('View Components', () => {
       expect(lastFrame()).toBeTruthy();
     });
 
-    it('displays command categories', () => {
+    it('fits a window of 24 rows, with the input below it', () => {
+      const INPUT_ROWS = 6;
       const { lastFrame } = render(<HelpScreen />);
       expect(lastFrame()).toContain('brief');
+      expect(lastFrame()!.split('\n').length + INPUT_ROWS).toBeLessThan(24);
     });
   });
 
@@ -257,7 +259,7 @@ describe('View Components', () => {
 
     it('displays the tagline', () => {
       const { lastFrame } = render(<WelcomeScreen />);
-      expect(lastFrame()).toContain('AI-Powered');
+      expect(lastFrame()).toContain('Stock research in your terminal');
     });
 
     it('points to setup when no AI is connected', () => {

@@ -131,7 +131,7 @@ export const KNOWN_COMMANDS = [
   'financials', 'statements', 'fin',
   'history', 'hist',
   'why',
-  'cs',
+  'cs', 'comps',
   // ETFs
   'etf',
   'compare',

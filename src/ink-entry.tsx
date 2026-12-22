@@ -4,17 +4,25 @@
  * React/Ink-based terminal user interface with setup wizard.
  */
 
-import React, { useState, useCallback } from 'react';
-import { createRequire } from 'module';
+import React, { useState, useCallback, useEffect } from 'react';
 import { render, useApp, useInput } from 'ink';
 import { startMonitor, stopMonitor } from './alerts/monitor.js';
 import { closeDb } from './db/index.js';
 import { App } from './app/App.js';
+import { answerArgs, COMMAND_HINT } from './app/args.js';
 import { loadEnv } from './app/env.js';
 import { SetupWizard } from './setup/SetupWizard.js';
 import { resetAIClient } from './ai/client.js';
+import { findNewVersion } from './services/updateCheck.js';
+import { version } from './version.js';
 
-const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
+const args = process.argv.slice(2);
+const answer = answerArgs(args, version);
+if (answer) {
+  console.log(answer);
+  process.exit(0);
+}
+if (args.some(arg => !arg.startsWith('-'))) console.log(COMMAND_HINT);
 
 loadEnv();
 
@@ -41,7 +49,12 @@ process.on('SIGINT', () => {
  */
 function EntryPoint(): React.ReactElement {
   const [showWizard, setShowWizard] = useState(false);
+  const [newVersion, setNewVersion] = useState<string | null>(null);
   const { exit } = useApp();
+
+  useEffect(() => {
+    void findNewVersion(version).then(setNewVersion);
+  }, []);
 
   // The app cancels a running command first; the wizard just quits
   useInput((input, key) => {
@@ -57,7 +70,7 @@ function EntryPoint(): React.ReactElement {
     return <SetupWizard onComplete={handleComplete} onCancel={() => setShowWizard(false)} />;
   }
 
-  return <App version={version} onSetup={() => setShowWizard(true)} />;
+  return <App version={version} newVersion={newVersion} onSetup={() => setShowWizard(true)} />;
 }
 
 // Render the Ink app

@@ -1,7 +1,7 @@
 /**
  * NewsFeed Component
  *
- * Displays a list of news articles with sentiment indicators.
+ * Displays a list of news articles.
  */
 
 import React from 'react';
@@ -12,11 +12,13 @@ import { Panel, PanelRow, Section } from '../../components/core/Panel/index.js';
 import { palette, semantic } from '../../design/tokens.js';
 import { symbols } from '../../design/symbols.js';
 import { stripControlCodes } from '../../utils/html.js';
-import { analyzeSentiment, getSentimentIndicator } from '../../utils/sentiment.js';
 
 export interface NewsFeedProps {
   articles: NewsArticle[];
+  /** The symbols the articles are about; none for market news */
   symbols?: string[];
+  /** Symbols that were asked for but not covered */
+  leftOut?: string[];
   maxArticles?: number;
 }
 
@@ -45,15 +47,7 @@ function NewsArticleRow({
   article: NewsArticle;
   index: number;
 }): React.ReactElement {
-  const sentiment = analyzeSentiment(article.title);
-  const sentimentIndicator = getSentimentIndicator(sentiment);
   const timeAgo = formatTimeAgo(article.publishedAt);
-
-  const sentimentColor = sentiment === 'positive'
-    ? semantic.positive
-    : sentiment === 'negative'
-      ? semantic.negative
-      : palette.textTertiary;
 
   const symbolsStr = article.symbols.slice(0, 3).join(', ');
 
@@ -61,18 +55,15 @@ function NewsArticleRow({
     <>
       {/* Title line */}
       <PanelRow>
-        <InkBox width={7} flexShrink={0}>
-          <Text color={palette.info}>
-            {`[${index + 1}]`.padEnd(5)}
-            <Text color={sentimentColor}>{sentimentIndicator}</Text>
-          </Text>
+        <InkBox width={5} flexShrink={0}>
+          <Text color={palette.info}>[{index + 1}]</Text>
         </InkBox>
         <WrappedText text={article.title} />
       </PanelRow>
 
       {/* Meta line */}
       <PanelRow>
-        <InkBox marginLeft={7}>
+        <InkBox marginLeft={5}>
           <Text color={palette.textTertiary}>{stripControlCodes(article.publisher)}</Text>
           <Text color={palette.textTertiary}> {symbols.bullet} </Text>
           <Text color={palette.textTertiary}>{timeAgo}</Text>
@@ -90,12 +81,13 @@ function NewsArticleRow({
 
 export function NewsFeed({
   articles,
-  symbols: forSymbols,
+  symbols: forSymbols = [],
+  leftOut = [],
   maxArticles = 12,
 }: NewsFeedProps): React.ReactElement {
   const displayArticles = articles.slice(0, maxArticles);
 
-  const title = forSymbols && forSymbols.length > 0
+  const title = forSymbols.length > 0
     ? `News: ${forSymbols.join(', ')}`
     : 'Market News';
 
@@ -119,6 +111,14 @@ export function NewsFeed({
 
       {/* Footer */}
       <Section>
+        {leftOut.length > 0 && (
+          <PanelRow>
+            <WrappedText
+              color={semantic.warning}
+              text={`Covers ${forSymbols.length} of ${forSymbols.length + leftOut.length} symbols. For more, type: news ${leftOut.slice(0, forSymbols.length).join(' ')}`}
+            />
+          </PanelRow>
+        )}
         <PanelRow>
           <Text color={palette.textTertiary}>Type "read N" to read article</Text>
         </PanelRow>

@@ -10,6 +10,7 @@ import { complete } from '../ai/client.js';
 import { extractJson } from '../ai/json.js';
 import { buildFilingSummaryPrompt } from '../ai/promptLibrary.js';
 import { loggers } from '../utils/logger.js';
+import { version } from '../version.js';
 
 const log = loggers.sec;
 
@@ -45,7 +46,7 @@ export interface FilingSection {
 }
 
 // SEC requires a User-Agent header
-const SEC_USER_AGENT = 'DevFolio/1.0 (contact@devfolio.app)';
+const SEC_USER_AGENT = `DevFolio/${version} (contact@devfolio.app)`;
 const SEC_BASE_URL = 'https://data.sec.gov';
 
 export const SEC_OUTAGE = "SEC filings aren't available right now. Check your connection and try again in a minute.";

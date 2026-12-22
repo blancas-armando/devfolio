@@ -11,7 +11,7 @@ import { Panel, PanelRow, Section } from '../../components/core/Panel/index.js';
 import { palette, semantic } from '../../design/tokens.js';
 import { symbols } from '../../design/symbols.js';
 import { formatMoney, formatPercent, majorCurrency } from '../../utils/format.js';
-import { inMajorUnit, todaysPercent, totalsByCurrency, type CurrencyTotal } from '../../utils/portfolioTotals.js';
+import { changeDay, inMajorUnit, todaysPercent, totalsByCurrency, type CurrencyTotal } from '../../utils/portfolioTotals.js';
 
 export interface PortfolioViewProps {
   portfolio: Portfolio;
@@ -31,36 +31,41 @@ function Gain({ percent, amount }: { percent: number; amount?: string }): React.
   );
 }
 
-function HeaderRow(): React.ReactElement {
+/** Lined up under each other in the summary */
+const SUMMARY_LABEL_WIDTH = 14;
+
+const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+function HeaderRow({ day }: { day: string }): React.ReactElement {
   return (
     <PanelRow>
       <InkBox width={COLUMNS.symbol}><Text color={palette.textTertiary}>Symbol</Text></InkBox>
       <InkBox width={COLUMNS.shares}><Text color={palette.textTertiary}>Shares</Text></InkBox>
       <InkBox width={COLUMNS.price}><Text color={palette.textTertiary}>Price</Text></InkBox>
       <InkBox width={COLUMNS.value}><Text color={palette.textTertiary}>Value</Text></InkBox>
-      <InkBox width={COLUMNS.today}><Text color={palette.textTertiary}>Today</Text></InkBox>
+      <InkBox width={COLUMNS.today}><Text color={palette.textTertiary}>{capitalize(day)}</Text></InkBox>
       <Text color={palette.textTertiary}>Total</Text>
     </PanelRow>
   );
 }
 
 /** All holdings, when they share one currency */
-function Summary({ total }: { total: CurrencyTotal }): React.ReactElement {
+function Summary({ total, day }: { total: CurrencyTotal; day: string }): React.ReactElement {
   const { currency, value, gain, gainPercent, today } = total;
   return (
     <>
       <PanelRow>
-        <Text color={palette.textTertiary}>Total Value: </Text>
+        <Text color={palette.textTertiary}>{'Total Value:'.padEnd(SUMMARY_LABEL_WIDTH)}</Text>
         <Text bold color={palette.text}>{formatMoney(value, currency)}</Text>
       </PanelRow>
       {today && (
         <PanelRow>
-          <Text color={palette.textTertiary}>Today:       </Text>
+          <Text color={palette.textTertiary}>{`${capitalize(day)}:`.padEnd(SUMMARY_LABEL_WIDTH)}</Text>
           <Gain percent={today.percent} amount={formatMoney(today.change, currency)} />
         </PanelRow>
       )}
       <PanelRow>
-        <Text color={palette.textTertiary}>Total Gain:  </Text>
+        <Text color={palette.textTertiary}>{'Total Gain:'.padEnd(SUMMARY_LABEL_WIDTH)}</Text>
         <Gain percent={gainPercent} amount={formatMoney(gain, currency)} />
       </PanelRow>
     </>
@@ -158,11 +163,12 @@ export function PortfolioView({ portfolio }: PortfolioViewProps): React.ReactEle
 
   const unpriced = portfolio.holdings.filter(holding => holding.currentPrice === undefined);
   const totals = totalsByCurrency(portfolio.holdings);
+  const day = changeDay(portfolio.holdings);
 
   return (
     <Panel width={PANEL_WIDTH} title="Portfolio">
       {/* Summary */}
-      {totals.length === 1 && <Summary total={totals[0]} />}
+      {totals.length === 1 && <Summary total={totals[0]} day={day} />}
       {unpriced.length > 0 && (
         <PanelRow>
           <Text color={semantic.warning}>
@@ -175,7 +181,7 @@ export function PortfolioView({ portfolio }: PortfolioViewProps): React.ReactEle
 
       {/* Holdings */}
       <Section title="Holdings">
-        <HeaderRow />
+        <HeaderRow day={day} />
         {portfolio.holdings.map((holding) => (
           <HoldingRow key={holding.id ?? holding.symbol} holding={holding} />
         ))}

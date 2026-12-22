@@ -11,7 +11,7 @@ import type { EventsCalendar } from '../../services/market.js';
 import { Panel, PanelRow, Section } from '../../components/core/Panel/index.js';
 import { palette, semantic } from '../../design/tokens.js';
 import { symbols } from '../../design/symbols.js';
-import { formatMoney, formatPercent } from '../../utils/format.js';
+import { formatEventDate, formatMoney, formatPercent } from '../../utils/format.js';
 import { EmptyState, emptyStatePresets } from '../../components/feedback/EmptyState.js';
 
 export interface WatchlistViewProps {
@@ -59,13 +59,13 @@ function EmptyWatchlistView(): React.ReactElement {
 }
 
 export function WatchlistView({ quotes, calendar }: WatchlistViewProps): React.ReactElement {
-  if (quotes.length === 0) {
+  const upcomingEarnings = calendar?.earnings ?? [];
+  const upcomingDividends = calendar?.dividends ?? [];
+  const hasEvents = upcomingEarnings.length > 0 || upcomingDividends.length > 0;
+
+  if (quotes.length === 0 && !hasEvents) {
     return <EmptyWatchlistView />;
   }
-
-  const upcomingEarnings = calendar?.earnings.slice(0, 3) ?? [];
-  const upcomingDividends = calendar?.dividends.slice(0, 2) ?? [];
-  const hasEvents = upcomingEarnings.length > 0 || upcomingDividends.length > 0;
 
   // Check if any quotes are from offline cache
   const hasStaleData = quotes.some(q => q.isStale);
@@ -86,15 +86,22 @@ export function WatchlistView({ quotes, calendar }: WatchlistViewProps): React.R
       )}
 
       {/* Column headers */}
-      <PanelRow>
-        <InkBox width={10}>
-          <Text color={palette.textTertiary}>Symbol</Text>
-        </InkBox>
-        <InkBox width={14}>
-          <Text color={palette.textTertiary}>Price</Text>
-        </InkBox>
-        <Text color={palette.textTertiary}>Change</Text>
-      </PanelRow>
+      {quotes.length === 0 ? (
+        <PanelRow>
+          <Text color={palette.textTertiary}>Nothing here yet. To follow a price, type </Text>
+          <Text color={semantic.command}>add AAPL</Text>
+        </PanelRow>
+      ) : (
+        <PanelRow>
+          <InkBox width={10}>
+            <Text color={palette.textTertiary}>Symbol</Text>
+          </InkBox>
+          <InkBox width={14}>
+            <Text color={palette.textTertiary}>Price</Text>
+          </InkBox>
+          <Text color={palette.textTertiary}>Change</Text>
+        </PanelRow>
+      )}
 
       {/* Quotes */}
       {quotes.map((quote) => (
@@ -103,33 +110,27 @@ export function WatchlistView({ quotes, calendar }: WatchlistViewProps): React.R
 
       {/* Upcoming Events */}
       {hasEvents && (
-        <Section title="Upcoming Events">
-          {upcomingEarnings.map((e) => {
-            const dateStr = e.date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-            return (
-              <PanelRow key={`${e.symbol}-earnings`}>
-                <Text color={palette.info}>E </Text>
-                <InkBox width={8}>
-                  <Text color={palette.text}>{e.symbol}</Text>
-                </InkBox>
-                <Text color={palette.textTertiary}>Earnings </Text>
-                <Text color={semantic.command}>{dateStr}</Text>
-              </PanelRow>
-            );
-          })}
-          {upcomingDividends.map((d) => {
-            const dateStr = d.exDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-            return (
-              <PanelRow key={`${d.symbol}-dividend`}>
-                <Text color={semantic.positive}>D </Text>
-                <InkBox width={8}>
-                  <Text color={palette.text}>{d.symbol}</Text>
-                </InkBox>
-                <Text color={palette.textTertiary}>Ex-Div   </Text>
-                <Text color={semantic.command}>{dateStr}</Text>
-              </PanelRow>
-            );
-          })}
+        <Section title="Next 30 Days, Your Holdings Included">
+          {upcomingEarnings.map((e) => (
+            <PanelRow key={`${e.symbol}-earnings`}>
+              <Text color={palette.info}>E </Text>
+              <InkBox width={8}>
+                <Text color={palette.text}>{e.symbol}</Text>
+              </InkBox>
+              <Text color={palette.textTertiary}>Earnings </Text>
+              <Text color={semantic.command}>{formatEventDate(e.date)}</Text>
+            </PanelRow>
+          ))}
+          {upcomingDividends.map((d) => (
+            <PanelRow key={`${d.symbol}-dividend`}>
+              <Text color={semantic.positive}>D </Text>
+              <InkBox width={8}>
+                <Text color={palette.text}>{d.symbol}</Text>
+              </InkBox>
+              <Text color={palette.textTertiary}>Ex-Div   </Text>
+              <Text color={semantic.command}>{formatEventDate(d.exDate)}</Text>
+            </PanelRow>
+          ))}
         </Section>
       )}
     </Panel>
