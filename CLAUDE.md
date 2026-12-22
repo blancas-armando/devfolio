@@ -116,7 +116,8 @@ src/
 | `rm <SYM>` | Remove from watchlist |
 | `clear`, `home` | Clear screen |
 | `setup` | Sign in with ChatGPT, add or change an AI key, sign out |
-| `?`, `help` | Show help |
+| `?`, `help` | Show the everyday commands |
+| `help all` | Show every command |
 | `q`, `quit` | Exit |
 
 ## Services

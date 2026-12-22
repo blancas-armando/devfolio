@@ -26,7 +26,7 @@ export const logoCompact = `
 export const logoMinimal = '◆ DevFolio';
 
 // Text-only tagline
-export const tagline = 'Your AI-Powered Market Intelligence Terminal';
+export const tagline = 'Stock research in your terminal';
 
 // Version display
 export function getVersionString(version: string): string {
