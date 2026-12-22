@@ -8,21 +8,17 @@
 import React from 'react';
 import { Box as InkBox, Text } from 'ink';
 import type { MarketBrief, MarketNarrative } from '../../services/brief.js';
+import type { MarketIndicator } from '../../services/market.js';
+import { WrappedText } from '../../components/output/WrappedText.js';
 import { Panel, PanelRow, Section } from '../../components/core/Panel/index.js';
 import { palette, semantic } from '../../design/tokens.js';
 import { symbols } from '../../design/symbols.js';
+import { describeVix, formatChange, formatCurrency, formatLargeMoney, truncate } from '../../utils/format.js';
+import { stripControlCodes } from '../../utils/html.js';
+import { SectorStrip } from './SectorStrip.js';
 
 export interface MarketBriefProps {
   brief: MarketBrief;
-}
-
-// Format large numbers
-function formatLargeNumber(num: number | null): string {
-  if (num === null) return 'N/A';
-  if (num >= 1e12) return `$${(num / 1e12).toFixed(1)}T`;
-  if (num >= 1e9) return `$${(num / 1e9).toFixed(1)}B`;
-  if (num >= 1e6) return `$${(num / 1e6).toFixed(1)}M`;
-  return `$${num.toLocaleString()}`;
 }
 
 // Index row component
@@ -46,39 +42,44 @@ function IndexRow({ name, price, changePercent, weekChange }: {
       </InkBox>
       <InkBox width={10}>
         <Text color={isUp ? semantic.positive : semantic.negative}>
-          {arrow} {isUp ? '+' : ''}{changePercent.toFixed(2)}%
+          {arrow} {formatChange(changePercent, 2)}
         </Text>
       </InkBox>
       {weekChange !== null && (
         <Text color={palette.textTertiary}>
-          {weekChange >= 0 ? '+' : ''}{weekChange.toFixed(1)}% wk
+          {formatChange(weekChange)} in a week
         </Text>
       )}
     </PanelRow>
   );
 }
 
-// Indicator row component
-function IndicatorRow({ name, value, changePercent, unit }: {
+function IndicatorRow({ name, value, change, isUp }: {
   name: string;
-  value: number;
-  changePercent: number;
-  unit?: string;
+  value: string;
+  change: string;
+  isUp: boolean;
 }): React.ReactElement {
-  const isUp = changePercent >= 0;
-  const valueStr = unit === '%' ? `${value.toFixed(2)}%` : `$${value.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
-
   return (
     <PanelRow>
       <InkBox width={12}>
         <Text color={palette.textTertiary}>{name}</Text>
       </InkBox>
-      <Text color={palette.text}>{valueStr} </Text>
-      <Text color={isUp ? semantic.positive : semantic.negative}>
-        ({isUp ? '+' : ''}{changePercent.toFixed(1)}%)
-      </Text>
+      <Text color={palette.text}>{value} </Text>
+      <Text color={isUp ? semantic.positive : semantic.negative}>({change})</Text>
     </PanelRow>
   );
+}
+
+function PriceRow({ name, indicator }: { name: string; indicator: MarketIndicator }): React.ReactElement {
+  const { value, changePercent } = indicator;
+  return <IndicatorRow name={name} value={formatCurrency(value)} change={formatChange(changePercent)} isUp={changePercent >= 0} />;
+}
+
+/** Yields move in basis points: from 4.10% to 4.15% is 5 bp */
+export function formatBasisPoints(points: number): string {
+  const basisPoints = Math.round(points * 100);
+  return `${basisPoints > 0 ? '+' : ''}${basisPoints || 0} bp`;
 }
 
 // Mover row component
@@ -99,11 +100,11 @@ function MoverRow({ symbol, name, changePercent, price }: {
       </InkBox>
       <InkBox width={9}>
         <Text color={isUp ? semantic.positive : semantic.negative}>
-          {isUp ? '+' : ''}{changePercent.toFixed(1)}%
+          {formatChange(changePercent)}
         </Text>
       </InkBox>
       <InkBox width={10}>
-        <Text color={palette.textTertiary}>${price.toFixed(2)}</Text>
+        <Text color={palette.textTertiary}>{formatCurrency(price)}</Text>
       </InkBox>
       <Text color={palette.textTertiary}>{name.substring(0, 25)}</Text>
     </PanelRow>
@@ -119,26 +120,26 @@ function NarrativeSection({ narrative }: { narrative: MarketNarrative }): React.
       </PanelRow>
       <PanelRow>
         <InkBox width={72}>
-          <Text color={palette.text} wrap="wrap">{narrative.summary}</Text>
+          <WrappedText color={palette.text} text={narrative.summary} />
         </InkBox>
       </PanelRow>
       {narrative.sectorAnalysis && (
         <PanelRow>
           <InkBox width={72}>
-            <Text color={palette.textSecondary} wrap="wrap">{narrative.sectorAnalysis}</Text>
+            <WrappedText color={palette.textSecondary} text={narrative.sectorAnalysis} />
           </InkBox>
         </PanelRow>
       )}
       {narrative.keyThemes.length > 0 && (
         <PanelRow>
-          <Text color={palette.textTertiary}>Themes: </Text>
-          <Text color={palette.info}>{narrative.keyThemes.join(' | ')}</Text>
+          <InkBox flexShrink={0}><Text color={palette.textTertiary}>Themes: </Text></InkBox>
+          <WrappedText color={palette.info} text={narrative.keyThemes.join(' | ')} />
         </PanelRow>
       )}
       {narrative.outlook && (
         <PanelRow>
-          <Text color={palette.textTertiary}>Outlook: </Text>
-          <Text color={palette.text}>{narrative.outlook}</Text>
+          <InkBox flexShrink={0}><Text color={palette.textTertiary}>Outlook: </Text></InkBox>
+          <WrappedText color={palette.text} text={narrative.outlook} />
         </PanelRow>
       )}
     </>
@@ -146,7 +147,9 @@ function NarrativeSection({ narrative }: { narrative: MarketNarrative }): React.
 }
 
 export function MarketBriefView({ brief }: MarketBriefProps): React.ReactElement {
-  const { data, narrative } = brief;
+  const { data, narrative, aiError } = brief;
+  const gainers = data.gainers.filter(mover => mover.changePercent > 0).slice(0, 5);
+  const losers = data.losers.filter(mover => mover.changePercent < 0).slice(0, 5);
   const today = data.asOfDate.toLocaleDateString('en-US', {
     weekday: 'long',
     month: 'long',
@@ -165,6 +168,14 @@ export function MarketBriefView({ brief }: MarketBriefProps): React.ReactElement
       {narrative && (
         <Section title="AI Summary">
           <NarrativeSection narrative={narrative} />
+        </Section>
+      )}
+
+      {aiError && (
+        <Section title="AI Summary">
+          <PanelRow>
+            <WrappedText color={semantic.warning} text={aiError} />
+          </PanelRow>
         </Section>
       )}
 
@@ -193,60 +204,37 @@ export function MarketBriefView({ brief }: MarketBriefProps): React.ReactElement
             <Text color={data.indicators.vix.value > 25 ? semantic.negative : data.indicators.vix.value > 20 ? semantic.warning : semantic.positive}>
               {data.indicators.vix.value.toFixed(2)}
             </Text>
-            <Text color={palette.textTertiary}> (Fear/Greed)</Text>
+            <Text color={palette.textTertiary}>
+              {` (${describeVix(data.indicators.vix.value)})`}
+            </Text>
           </PanelRow>
         )}
         {data.indicators.treasury10Y && (
           <IndicatorRow
             name="10Y Yield"
-            value={data.indicators.treasury10Y.value}
-            changePercent={data.indicators.treasury10Y.changePercent}
-            unit="%"
+            value={`${data.indicators.treasury10Y.value.toFixed(2)}%`}
+            change={formatBasisPoints(data.indicators.treasury10Y.change)}
+            isUp={data.indicators.treasury10Y.change >= 0}
           />
         )}
-        {data.indicators.oil && (
-          <IndicatorRow
-            name="Crude Oil"
-            value={data.indicators.oil.value}
-            changePercent={data.indicators.oil.changePercent}
-          />
-        )}
-        {data.indicators.gold && (
-          <IndicatorRow
-            name="Gold"
-            value={data.indicators.gold.value}
-            changePercent={data.indicators.gold.changePercent}
-          />
-        )}
-        {data.indicators.bitcoin && (
-          <IndicatorRow
-            name="Bitcoin"
-            value={data.indicators.bitcoin.value}
-            changePercent={data.indicators.bitcoin.changePercent}
-          />
-        )}
+        {data.indicators.oil && <PriceRow name="Crude Oil" indicator={data.indicators.oil} />}
+        {data.indicators.gold && <PriceRow name="Gold" indicator={data.indicators.gold} />}
+        {data.indicators.bitcoin && <PriceRow name="Bitcoin" indicator={data.indicators.bitcoin} />}
       </Section>
 
       {/* Sectors */}
       {data.sectors.length > 0 && (
         <Section title="Sector Performance">
           <PanelRow>
-            {data.sectors.map((sec, i) => (
-              <React.Fragment key={sec.symbol}>
-                {i > 0 && <Text>  </Text>}
-                <Text color={sec.changePercent >= 0 ? semantic.positive : semantic.negative}>
-                  {sec.name} {sec.changePercent >= 0 ? '+' : ''}{sec.changePercent.toFixed(1)}%
-                </Text>
-              </React.Fragment>
-            ))}
+            <SectorStrip sectors={data.sectors} />
           </PanelRow>
         </Section>
       )}
 
       {/* Top Gainers */}
-      {data.gainers.length > 0 && (
-        <Section title="Top Gainers">
-          {data.gainers.slice(0, 5).map((m) => (
+      {gainers.length > 0 && (
+        <Section title={`Top Gainers of ${data.breadth.total} large companies`}>
+          {gainers.map((m) => (
             <MoverRow
               key={m.symbol}
               symbol={m.symbol}
@@ -259,9 +247,9 @@ export function MarketBriefView({ brief }: MarketBriefProps): React.ReactElement
       )}
 
       {/* Top Losers */}
-      {data.losers.length > 0 && (
-        <Section title="Top Losers">
-          {data.losers.slice(0, 5).map((m) => (
+      {losers.length > 0 && (
+        <Section title={`Top Losers of ${data.breadth.total} large companies`}>
+          {losers.map((m) => (
             <MoverRow
               key={m.symbol}
               symbol={m.symbol}
@@ -279,12 +267,7 @@ export function MarketBriefView({ brief }: MarketBriefProps): React.ReactElement
         <Text color={semantic.positive}>{data.breadth.advancing} advancing</Text>
         <Text color={palette.textTertiary}> / </Text>
         <Text color={semantic.negative}>{data.breadth.declining} declining</Text>
-        {data.breadth.unchanged > 0 && (
-          <>
-            <Text color={palette.textTertiary}> / </Text>
-            <Text color={palette.textTertiary}>{data.breadth.unchanged} unchanged</Text>
-          </>
-        )}
+        <Text color={palette.textTertiary}> of {data.breadth.total} large companies</Text>
       </PanelRow>
 
       {/* Upcoming Earnings */}
@@ -301,10 +284,10 @@ export function MarketBriefView({ brief }: MarketBriefProps): React.ReactElement
                 </Text>
               </InkBox>
               {e.estimate !== null && (
-                <Text color={palette.textTertiary}>Est: ${e.estimate.toFixed(2)}</Text>
+                <Text color={palette.textTertiary}>Est: {formatCurrency(e.estimate)}</Text>
               )}
-              {e.marketCap && (
-                <Text color={palette.textTertiary}> ({formatLargeNumber(e.marketCap)})</Text>
+              {e.marketCap !== null && (
+                <Text color={palette.textTertiary}> ({formatLargeMoney(e.marketCap)})</Text>
               )}
             </PanelRow>
           ))}
@@ -318,7 +301,7 @@ export function MarketBriefView({ brief }: MarketBriefProps): React.ReactElement
             <PanelRow key={i}>
               <Text color={palette.textTertiary}>{symbols.bullet} </Text>
               <Text color={palette.text}>
-                {news.title.length > 65 ? news.title.substring(0, 62) + '...' : news.title}
+                {truncate(stripControlCodes(news.title), 65)}
               </Text>
             </PanelRow>
           ))}

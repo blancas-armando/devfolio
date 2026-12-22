@@ -69,6 +69,14 @@ export const toolSchemas = {
     symbol: symbolSchema,
   }),
 
+  get_options: z.object({
+    symbol: symbolSchema,
+  }),
+
+  get_crypto: z.object({
+    symbol: symbolSchema,
+  }),
+
   // Multi-symbol tools
   add_to_watchlist: z.object({
     symbols: symbolsArraySchema,

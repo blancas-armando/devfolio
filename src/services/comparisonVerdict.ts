@@ -7,6 +7,7 @@ import { complete } from '../ai/client.js';
 import { extractJson } from '../ai/json.js';
 import { buildStockComparisonPrompt, buildETFComparisonPrompt } from '../ai/promptLibrary.js';
 import { getCompanyProfile, type CompanyProfile } from './market.js';
+import { formatLargeMoney, formatMoney, formatPercentValue, formatRatio } from '../utils/format.js';
 import { getETFProfile } from './etf.js';
 import type { ETFProfile, ETFHolding } from '../types/index.js';
 
@@ -63,14 +64,14 @@ function isVerdictResponse(obj: unknown): obj is VerdictResponse {
 
 function formatStockForComparison(profile: CompanyProfile): string {
   return `${profile.symbol} (${profile.name}):
-- Price: $${profile.price.toFixed(2)} (${profile.changePercent >= 0 ? '+' : ''}${profile.changePercent.toFixed(2)}%)
-- Market Cap: $${profile.marketCap ? (profile.marketCap / 1e9).toFixed(1) : 'N/A'}B
-- P/E: ${profile.peRatio?.toFixed(1) ?? 'N/A'}, Forward P/E: ${profile.forwardPE?.toFixed(1) ?? 'N/A'}
-- Revenue Growth: ${profile.revenueGrowth ? `${(profile.revenueGrowth * 100).toFixed(1)}%` : 'N/A'}
-- Profit Margin: ${profile.profitMargin ? `${(profile.profitMargin * 100).toFixed(1)}%` : 'N/A'}
-- Div Yield: ${profile.dividendYield ? `${(profile.dividendYield * 100).toFixed(2)}%` : 'N/A'}
-- YTD Return: ${profile.ytdReturn !== null ? `${profile.ytdReturn >= 0 ? '+' : ''}${profile.ytdReturn.toFixed(1)}%` : 'N/A'}
-- Analyst Target: $${profile.targetPrice?.toFixed(2) ?? 'N/A'} (${profile.recommendationKey ?? 'N/A'})`;
+- Price: ${formatMoney(profile.price, profile.currency)} (${formatPercentValue(profile.changePercent)})
+- Market Cap: ${formatLargeMoney(profile.marketCap, profile.currency)}
+- P/E: ${formatRatio(profile.peRatio)}, Forward P/E: ${formatRatio(profile.forwardPE)}
+- Revenue Growth: ${formatPercentValue(profile.revenueGrowth)}
+- Profit Margin: ${formatPercentValue(profile.profitMargin, false)}
+- Div Yield: ${formatPercentValue(profile.dividendYield, false)}
+- YTD Return: ${formatPercentValue(profile.ytdReturn)}
+- Analyst Target: ${profile.targetPrice !== null ? formatMoney(profile.targetPrice, profile.currency) : 'N/A'} (${profile.recommendationKey ?? 'N/A'})`;
 }
 
 export async function getStockComparisonVerdict(symbols: string[]): Promise<ComparisonVerdict | null> {
@@ -127,13 +128,12 @@ export async function getStockComparisonVerdict(symbols: string[]): Promise<Comp
 
 function formatETFForComparison(etf: ETFProfile): string {
   return `${etf.symbol} (${etf.name}):
-- Price: $${etf.price.toFixed(2)} (${etf.changePercent >= 0 ? '+' : ''}${etf.changePercent.toFixed(2)}%)
-- Expense Ratio: ${etf.expenseRatio !== null ? `${(etf.expenseRatio * 100).toFixed(2)}%` : 'N/A'}
-- AUM: $${etf.totalAssets ? (etf.totalAssets / 1e9).toFixed(1) : 'N/A'}B
-- Yield: ${etf.yield !== null ? `${(etf.yield * 100).toFixed(2)}%` : 'N/A'}
-- 1Y Return: ${etf.oneYearReturn !== null ? `${etf.oneYearReturn >= 0 ? '+' : ''}${etf.oneYearReturn.toFixed(1)}%` : 'N/A'}
-- 3Y Return: ${etf.threeYearReturn !== null ? `${etf.threeYearReturn >= 0 ? '+' : ''}${etf.threeYearReturn.toFixed(1)}%` : 'N/A'}
-- Holdings: ${etf.holdingsCount ?? 'N/A'}
+- Price: ${formatMoney(etf.price, etf.currency)} (${formatPercentValue(etf.changePercent)})
+- Expense Ratio: ${etf.expenseRatio !== null ? `${etf.expenseRatio.toFixed(2)}%` : 'N/A'}
+- AUM: ${formatLargeMoney(etf.totalAssets, etf.currency)}
+- Yield: ${etf.yield !== null ? `${etf.yield.toFixed(2)}%` : 'N/A'}
+- 1Y Return: ${formatPercentValue(etf.oneYearReturn)}
+- 3Y Return per year: ${formatPercentValue(etf.threeYearReturn)}
 - Top Holdings: ${etf.topHoldings.slice(0, 5).map((h: ETFHolding) => `${h.symbol} (${h.weight.toFixed(1)}%)`).join(', ')}`;
 }
 

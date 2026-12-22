@@ -10,9 +10,9 @@ import { getWatchlist, addToWatchlist } from '../db/watchlist.js';
 import { addHolding } from '../db/portfolio.js';
 import { getTutorialConfig } from '../db/config.js';
 import { DEMO_WATCHLIST, DEMO_HOLDINGS } from '../constants/index.js';
-import type { Message } from '../types/index.js';
 import { showSpinner } from './ui.js';
 import { runTutorial } from './tutorial.js';
+import { SEC_OUTAGE } from '../services/sec.js';
 import { getUserMessage } from '../utils/errors.js';
 import {
   parseStockCommand,
@@ -232,8 +232,6 @@ export async function run(): Promise<void> {
     completer,
   });
 
-  // Track chat history for context
-  const chatHistory: Message[] = [];
   let isProcessing = false;
 
   // Handle Ctrl+C during operations
@@ -531,7 +529,6 @@ export async function run(): Promise<void> {
 
                       const response = await streamChat(
                         trimmed,
-                        chatHistory,
                         (token: string) => {
                           if (firstToken) {
                             if (currentStopSpinner) currentStopSpinner();
@@ -545,10 +542,6 @@ export async function run(): Promise<void> {
                       );
                       if (firstToken && currentStopSpinner) currentStopSpinner();
                       console.log('');
-
-                      // Add to history
-                      chatHistory.push({ role: 'user', content: trimmed });
-                      chatHistory.push({ role: 'assistant', content: response.message });
 
                       // Handle tool results
                       for (const result of response.toolResults) {
@@ -595,7 +588,8 @@ export async function run(): Promise<void> {
           // Already handled by SIGINT handler
         } else {
           // Use user-friendly error message
-          const msg = getUserMessage(error);
+          const isSECOutage = error instanceof Error && error.message === SEC_OUTAGE;
+          const msg = isSECOutage ? SEC_OUTAGE : getUserMessage(error);
           console.log('');
           console.log(chalk.red(`  ${msg}`));
           console.log('');

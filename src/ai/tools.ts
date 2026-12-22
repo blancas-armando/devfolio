@@ -51,7 +51,7 @@ export const tools = [
     type: 'function' as const,
     function: {
       name: 'lookup_stock',
-      description: 'Get detailed quote and fundamentals for a stock',
+      description: 'Get the price, valuation, growth, margins, returns, dividend and analyst targets of a stock. Growth, margins, yields and returns are percentages. Currency GBp means pence. A field that is not there is unknown.',
       parameters: {
         type: 'object',
         properties: {
@@ -192,6 +192,40 @@ export const tools = [
       },
     },
   },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'get_options',
+      description: 'Get a summary of the options on a stock for the nearest expiry - call and put volume, put/call ratio, implied volatility and unusual activity',
+      parameters: {
+        type: 'object',
+        properties: {
+          symbol: {
+            type: 'string',
+            description: 'Stock ticker symbol (e.g., "AAPL")',
+          },
+        },
+        required: ['symbol'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'get_crypto',
+      description: 'Get the price and 24-hour change of a cryptocurrency in US dollars',
+      parameters: {
+        type: 'object',
+        properties: {
+          symbol: {
+            type: 'string',
+            description: 'Coin symbol (e.g., "BTC", "ETH")',
+          },
+        },
+        required: ['symbol'],
+      },
+    },
+  },
 ];
 
 export type ToolName =
@@ -205,4 +239,6 @@ export type ToolName =
   | 'lookup_etf'
   | 'compare_etfs'
   | 'compare_stocks'
-  | 'get_filings';
+  | 'get_filings'
+  | 'get_options'
+  | 'get_crypto';

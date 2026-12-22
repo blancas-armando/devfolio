@@ -18,11 +18,15 @@ import { MetricGrid, type MetricItem } from '../../components/data/MetricGrid.js
 import { PriceWithChange } from '../../components/data/PriceChange.js';
 import { ASCIIChart } from '../../components/data/ASCIIChart.js';
 import { AsciiLogo } from '../../components/data/AsciiLogo.js';
-import { formatLargeNumber, formatRatio, formatPercentValue } from '../../utils/format.js';
+import { ReturnsGrid } from '../../components/data/ReturnsGrid.js';
+import { WrappedText } from '../../components/output/WrappedText.js';
+import { formatLargeMoney, formatLargeNumber, formatMoney, formatPercent, formatPercentValue, formatRatio, majorCurrency } from '../../utils/format.js';
 
 export interface StockProfileProps {
   profile: CompanyProfile;
   quickTake?: QuickTake | null;
+  /** Why there is no quick take, when one was expected */
+  aiError?: string;
   relatedStocks?: RelatedStock[];
   timeframe?: string;
   logo?: AsciiLogoType | null;
@@ -42,30 +46,27 @@ const TIMEFRAME_LABELS: Record<string, string> = {
   'all': 'all time',
 };
 
-// Helper to format currency
-function formatCurrency(value: number | null | undefined): string {
-  if (value === null || value === undefined) return 'N/A';
-  return '$' + value.toFixed(2);
-}
-
-// Helper to format return percentage
-function formatReturn(value: number | null): string {
-  if (value === null) return 'N/A';
-  return `${value >= 0 ? '+' : ''}${value.toFixed(1)}%`;
-}
-
-export function StockProfile({ profile, quickTake, relatedStocks, timeframe, logo }: StockProfileProps): React.ReactElement {
+export function StockProfile({ profile, quickTake, aiError, relatedStocks, timeframe, logo }: StockProfileProps): React.ReactElement {
   const width = 72;
   const chartLabel = `Price Chart (${TIMEFRAME_LABELS[timeframe ?? '3m'] ?? '90 days'})`;
 
+  const formatPrice = (value: number | null, currency = profile.currency): string =>
+    value === null ? 'N/A' : formatMoney(value, currency);
+  // Per-share amounts are in pounds even when the price is in pence
+  const formatPerShare = (value: number | null): string => formatPrice(value, majorCurrency(profile.currency));
+  const formatStatement = (value: number | null): string => formatLargeMoney(value, profile.financialCurrency);
+
+  const priceArrow = profile.changePercent >= 0 ? symbols.arrowUp : symbols.arrowDown;
+  const title = `${profile.symbol}  ${formatPrice(profile.price)}  ${priceArrow} ${formatPercent(profile.changePercent)}`;
+
   // Prepare metrics
   const marketDataMetrics: MetricItem[] = [
-    { label: 'Market Cap', value: formatLargeNumber(profile.marketCap) },
-    { label: 'Enterprise Value', value: formatLargeNumber(profile.enterpriseValue) },
-    { label: '52W High', value: profile.high52w ? formatCurrency(profile.high52w) : 'N/A' },
-    { label: '52W Low', value: profile.low52w ? formatCurrency(profile.low52w) : 'N/A' },
+    { label: 'Market Cap', value: formatLargeMoney(profile.marketCap, profile.currency) },
+    { label: 'Enterprise Value', value: formatLargeMoney(profile.enterpriseValue, profile.currency) },
+    { label: '52W High', value: formatPrice(profile.high52w) },
+    { label: '52W Low', value: formatPrice(profile.low52w) },
     { label: 'Beta', value: formatRatio(profile.beta) },
-    { label: 'Avg Volume', value: profile.avgVolume ? `${(profile.avgVolume / 1e6).toFixed(2)}M` : 'N/A' },
+    { label: 'Avg Volume', value: formatLargeNumber(profile.avgVolume) },
   ];
 
   const evFcf = profile.enterpriseValue && profile.freeCashFlow && profile.freeCashFlow > 0
@@ -84,21 +85,37 @@ export function StockProfile({ profile, quickTake, relatedStocks, timeframe, log
   ];
 
   const financialMetrics: MetricItem[] = [
-    { label: 'Revenue (TTM)', value: formatLargeNumber(profile.revenue) },
+    { label: 'Revenue (TTM)', value: formatStatement(profile.revenue) },
     { label: 'Revenue Growth', value: formatPercentValue(profile.revenueGrowth) },
-    { label: 'Gross Margin', value: formatPercentValue(profile.grossMargin) },
-    { label: 'Operating Margin', value: formatPercentValue(profile.operatingMargin) },
-    { label: 'Profit Margin', value: formatPercentValue(profile.profitMargin) },
-    { label: 'Free Cash Flow', value: formatLargeNumber(profile.freeCashFlow) },
+    { label: 'Gross Margin', value: formatPercentValue(profile.grossMargin, false) },
+    { label: 'Operating Margin', value: formatPercentValue(profile.operatingMargin, false) },
+    { label: 'Profit Margin', value: formatPercentValue(profile.profitMargin, false) },
+    { label: 'Free Cash Flow', value: formatStatement(profile.freeCashFlow) },
   ];
 
   const balanceSheetMetrics: MetricItem[] = [
-    { label: 'Total Cash', value: formatLargeNumber(profile.totalCash) },
-    { label: 'Total Debt', value: formatLargeNumber(profile.totalDebt) },
+    { label: 'Total Cash', value: formatStatement(profile.totalCash) },
+    { label: 'Total Debt', value: formatStatement(profile.totalDebt) },
     { label: 'Debt/Equity', value: formatRatio(profile.debtToEquity) },
     { label: 'Current Ratio', value: formatRatio(profile.currentRatio) },
-    { label: 'Book Value', value: profile.bookValue ? formatCurrency(profile.bookValue) : 'N/A' },
+    { label: 'Book Value', value: formatPerShare(profile.bookValue) },
   ];
+
+  // Funds and coins have no revenue or balance sheet, so leave out what is missing
+  const metricSections = [
+    { title: 'Market Data', metrics: marketDataMetrics },
+    { title: 'Valuation', metrics: valuationMetrics },
+    { title: 'Financials', metrics: financialMetrics },
+    { title: 'Balance Sheet', metrics: balanceSheetMetrics },
+  ]
+    .map(({ title, metrics }) => ({ title, metrics: metrics.filter(metric => metric.value !== 'N/A') }))
+    .filter(({ metrics }) => metrics.length > 0);
+
+  const sentimentColor = quickTake?.sentiment === 'bullish' ? semantic.positive
+    : quickTake?.sentiment === 'bearish' ? semantic.negative
+    : semantic.warning;
+
+  const industry = [profile.sector, profile.industry].filter(name => name !== 'N/A').join(' > ');
 
   const returnItems = [
     { label: '1M', value: profile.oneMonthReturn },
@@ -112,7 +129,7 @@ export function StockProfile({ profile, quickTake, relatedStocks, timeframe, log
   ];
 
   return (
-    <Panel width={width} title={profile.symbol}>
+    <Panel width={width} title={title}>
       {/* Header with logo */}
       {logo ? (
         <PanelRow>
@@ -122,13 +139,7 @@ export function StockProfile({ profile, quickTake, relatedStocks, timeframe, log
             </InkBox>
             <InkBox flexDirection="column">
               <Text color={palette.text}>{profile.name}</Text>
-              <PriceWithChange
-                price={profile.price}
-                change={profile.change}
-                changePercent={profile.changePercent}
-                showArrow={true}
-              />
-              <Text color={palette.textTertiary}>{profile.sector} &gt; {profile.industry}</Text>
+              {industry !== '' && <Text color={palette.textTertiary}>{industry}</Text>}
             </InkBox>
           </InkBox>
         </PanelRow>
@@ -139,20 +150,12 @@ export function StockProfile({ profile, quickTake, relatedStocks, timeframe, log
             <Text color={palette.text}>{profile.name}</Text>
           </PanelRow>
 
-          {/* Price line */}
-          <PanelRow>
-            <PriceWithChange
-              price={profile.price}
-              change={profile.change}
-              changePercent={profile.changePercent}
-              showArrow={true}
-            />
-          </PanelRow>
-
           {/* Sector & Industry */}
-          <PanelRow>
-            <Text color={palette.textTertiary}>{profile.sector} &gt; {profile.industry}</Text>
-          </PanelRow>
+          {industry !== '' && (
+            <PanelRow>
+              <Text color={palette.textTertiary}>{industry}</Text>
+            </PanelRow>
+          )}
         </>
       )}
 
@@ -170,80 +173,28 @@ export function StockProfile({ profile, quickTake, relatedStocks, timeframe, log
         </Section>
       )}
 
-      {/* Market Data Section */}
-      <Section title="Market Data">
-        <PanelRow>
-          <MetricGrid metrics={marketDataMetrics} columns={3} />
-        </PanelRow>
-      </Section>
-
-      {/* Valuation Section */}
-      <Section title="Valuation">
-        <PanelRow>
-          <MetricGrid metrics={valuationMetrics} columns={3} />
-        </PanelRow>
-      </Section>
-
-      {/* Financials Section */}
-      <Section title="Financials">
-        <PanelRow>
-          <MetricGrid metrics={financialMetrics} columns={3} />
-        </PanelRow>
-      </Section>
-
-      {/* Balance Sheet Section */}
-      <Section title="Balance Sheet">
-        <PanelRow>
-          <MetricGrid metrics={balanceSheetMetrics} columns={3} />
-        </PanelRow>
-      </Section>
+      {metricSections.map(({ title, metrics }) => (
+        <Section key={title} title={title}>
+          <PanelRow>
+            <MetricGrid metrics={metrics} />
+          </PanelRow>
+        </Section>
+      ))}
 
       {/* Performance Section */}
       <Section title="Performance">
-        <PanelRow>
-          {returnItems.slice(0, 4).map(item => (
-            <InkBox key={item.label} width={12}>
-              <Text color={palette.textTertiary}>{item.label}</Text>
-            </InkBox>
-          ))}
-        </PanelRow>
-        <PanelRow>
-          {returnItems.slice(0, 4).map(item => (
-            <InkBox key={item.label} width={12}>
-              <Text color={item.value !== null && item.value >= 0 ? semantic.positive : semantic.negative}>
-                {formatReturn(item.value)}
-              </Text>
-            </InkBox>
-          ))}
-        </PanelRow>
-        <PanelRow><Text> </Text></PanelRow>
-        <PanelRow>
-          {returnItems.slice(4).map(item => (
-            <InkBox key={item.label} width={12}>
-              <Text color={palette.textTertiary}>{item.label}</Text>
-            </InkBox>
-          ))}
-        </PanelRow>
-        <PanelRow>
-          {returnItems.slice(4).map(item => (
-            <InkBox key={item.label} width={12}>
-              <Text color={item.value !== null && item.value >= 0 ? semantic.positive : semantic.negative}>
-                {formatReturn(item.value)}
-              </Text>
-            </InkBox>
-          ))}
-        </PanelRow>
+        <ReturnsGrid items={returnItems} />
       </Section>
 
       {/* Dividends Section (if applicable) */}
-      {profile.dividendYield && profile.dividendYield > 0 && (
+      {(profile.dividendYield ?? 0) > 0 && (
         <Section title="Dividends">
           <PanelRow>
             <MetricGrid
               metrics={[
-                { label: 'Dividend Yield', value: formatPercentValue(profile.dividendYield) },
-                { label: 'Dividend Rate', value: profile.dividendRate ? formatCurrency(profile.dividendRate) : 'N/A' },
-                { label: 'Payout Ratio', value: formatPercentValue(profile.payoutRatio) },
+                { label: 'Dividend Yield', value: formatPercentValue(profile.dividendYield, false) },
+                { label: 'Dividend Rate', value: formatPerShare(profile.dividendRate) },
+                { label: 'Payout Ratio', value: formatPercentValue(profile.payoutRatio, false) },
                 { label: 'Ex-Dividend', value: profile.exDividendDate ?? 'N/A' },
               ]}
               columns={2}
@@ -256,16 +207,22 @@ export function StockProfile({ profile, quickTake, relatedStocks, timeframe, log
       {quickTake && (
         <Section title="AI Quick Take">
           <PanelRow>
-            <Text color={quickTake.sentiment === 'bullish' ? semantic.positive : quickTake.sentiment === 'bearish' ? semantic.negative : semantic.warning}>
-              {quickTake.sentiment === 'bullish' ? symbols.arrowUp : quickTake.sentiment === 'bearish' ? symbols.arrowDown : '-'}
-            </Text>
-            <Text> </Text>
-            <Text color={quickTake.sentiment === 'bullish' ? semantic.positive : quickTake.sentiment === 'bearish' ? semantic.negative : palette.text}>
-              {quickTake.summary}
-            </Text>
+            <InkBox flexShrink={0}>
+              <Text color={sentimentColor}>
+                {quickTake.sentiment === 'bullish' ? symbols.arrowUp : quickTake.sentiment === 'bearish' ? symbols.arrowDown : '-'}{' '}
+              </Text>
+            </InkBox>
+            <WrappedText color={quickTake.sentiment === 'neutral' ? palette.text : sentimentColor} text={quickTake.summary} />
           </PanelRow>
           <PanelRow>
-            <Text color={palette.textTertiary}>Key: {quickTake.keyPoint}</Text>
+            <WrappedText color={palette.textTertiary} text={`Key: ${quickTake.keyPoint}`} />
+          </PanelRow>
+        </Section>
+      )}
+      {aiError && (
+        <Section title="AI Quick Take">
+          <PanelRow>
+            <WrappedText color={semantic.warning} text={aiError} />
           </PanelRow>
         </Section>
       )}
@@ -273,12 +230,12 @@ export function StockProfile({ profile, quickTake, relatedStocks, timeframe, log
       {/* Price Chart Section */}
       {profile.historicalData && profile.historicalData.length > 10 && (
         <Section title={chartLabel}>
-          <PanelRow padding={0}>
+          <PanelRow>
             <ASCIIChart
               data={profile.historicalData.map(d => ({ date: d.date, value: d.close }))}
               width={width - 4}
               height={8}
-              showDateAxis={true}
+              currency={profile.currency}
             />
           </PanelRow>
         </Section>
@@ -289,14 +246,14 @@ export function StockProfile({ profile, quickTake, relatedStocks, timeframe, log
         <Section title="Related Stocks">
           {relatedStocks.slice(0, 4).map((stock) => (
             <PanelRow key={stock.symbol}>
-              <InkBox width={8}>
+              <InkBox width={11}>
                 <Text color={palette.text}>{stock.symbol}</Text>
               </InkBox>
               <InkBox width={22}>
                 <Text color={palette.textTertiary}>{stock.name.substring(0, 20)}</Text>
               </InkBox>
-              <InkBox width={10}>
-                <Text color={palette.text}>${stock.price.toFixed(2)}</Text>
+              <InkBox width={15}>
+                <Text color={palette.text}>{formatMoney(stock.price, stock.currency)}</Text>
               </InkBox>
               <Text color={stock.changePercent >= 0 ? semantic.positive : semantic.negative}>
                 {stock.changePercent >= 0 ? symbols.arrowUp : symbols.arrowDown}
@@ -307,10 +264,16 @@ export function StockProfile({ profile, quickTake, relatedStocks, timeframe, log
         </Section>
       )}
 
-      {/* Footer with timestamp */}
+      {/* The top has scrolled away in a short window, so the price is here too */}
       <PanelRow>
+        <PriceWithChange
+          price={profile.price}
+          change={profile.change}
+          changePercent={profile.changePercent}
+          currency={profile.currency}
+        />
         <Text color={palette.textTertiary}>
-          As of {profile.asOfDate.toLocaleString('en-US', {
+          {'  '}As of {profile.asOfDate.toLocaleString('en-US', {
             month: 'short',
             day: 'numeric',
             year: 'numeric',

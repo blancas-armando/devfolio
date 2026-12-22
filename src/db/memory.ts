@@ -4,6 +4,7 @@
  */
 
 import { getDb } from './index.js';
+import { fromDbTime } from './time.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Types
@@ -80,8 +81,8 @@ export function getOrCreateSession(): ChatSession {
   if (row) {
     return {
       id: row.id,
-      startedAt: new Date(row.started_at),
-      lastActiveAt: new Date(row.last_active_at),
+      startedAt: fromDbTime(row.started_at),
+      lastActiveAt: fromDbTime(row.last_active_at),
       contextSummary: row.context_summary,
     };
   }
@@ -133,8 +134,8 @@ export function getSession(sessionId: number): ChatSession | null {
 
   return {
     id: row.id,
-    startedAt: new Date(row.started_at),
-    lastActiveAt: new Date(row.last_active_at),
+    startedAt: fromDbTime(row.started_at),
+    lastActiveAt: fromDbTime(row.last_active_at),
     contextSummary: row.context_summary,
   };
 }
@@ -142,6 +143,28 @@ export function getSession(sessionId: number): ChatSession | null {
 // ═══════════════════════════════════════════════════════════════════════════
 // Message Management
 // ═══════════════════════════════════════════════════════════════════════════
+
+interface MessageRow {
+  id: number;
+  session_id: number;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  tool_calls: string | null;
+  tool_results: string | null;
+  created_at: string;
+}
+
+function toMessage(row: MessageRow): ChatMessage {
+  return {
+    id: row.id,
+    sessionId: row.session_id,
+    role: row.role,
+    content: row.content,
+    toolCalls: row.tool_calls,
+    toolResults: row.tool_results,
+    createdAt: fromDbTime(row.created_at),
+  };
+}
 
 /**
  * Add a message to a session
@@ -180,7 +203,7 @@ export function addMessage(
 }
 
 /**
- * Get messages for a session
+ * Get the latest messages of a session, oldest first
  */
 export function getSessionMessages(sessionId: number, limit = 50): ChatMessage[] {
   const db = getDb();
@@ -188,58 +211,26 @@ export function getSessionMessages(sessionId: number, limit = 50): ChatMessage[]
     SELECT id, session_id, role, content, tool_calls, tool_results, created_at
     FROM chat_messages
     WHERE session_id = ?
-    ORDER BY created_at ASC
+    ORDER BY id DESC
     LIMIT ?
-  `).all(sessionId, limit) as Array<{
-    id: number;
-    session_id: number;
-    role: string;
-    content: string;
-    tool_calls: string | null;
-    tool_results: string | null;
-    created_at: string;
-  }>;
+  `).all(sessionId, limit) as MessageRow[];
 
-  return rows.map(row => ({
-    id: row.id,
-    sessionId: row.session_id,
-    role: row.role as 'user' | 'assistant' | 'system',
-    content: row.content,
-    toolCalls: row.tool_calls,
-    toolResults: row.tool_results,
-    createdAt: new Date(row.created_at),
-  }));
+  return rows.reverse().map(toMessage);
 }
 
 /**
- * Get recent messages across all sessions (for context)
+ * Get recent messages across all sessions, oldest first
  */
 export function getRecentMessages(limit = 20): ChatMessage[] {
   const db = getDb();
   const rows = db.prepare(`
     SELECT id, session_id, role, content, tool_calls, tool_results, created_at
     FROM chat_messages
-    ORDER BY created_at DESC
+    ORDER BY id DESC
     LIMIT ?
-  `).all(limit) as Array<{
-    id: number;
-    session_id: number;
-    role: string;
-    content: string;
-    tool_calls: string | null;
-    tool_results: string | null;
-    created_at: string;
-  }>;
+  `).all(limit) as MessageRow[];
 
-  return rows.reverse().map(row => ({
-    id: row.id,
-    sessionId: row.session_id,
-    role: row.role as 'user' | 'assistant' | 'system',
-    content: row.content,
-    toolCalls: row.tool_calls,
-    toolResults: row.tool_results,
-    createdAt: new Date(row.created_at),
-  }));
+  return rows.reverse().map(toMessage);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -257,115 +248,30 @@ export function trackSymbol(sessionId: number, symbol: string, context?: string)
   `).run(sessionId, symbol.toUpperCase(), context ?? null);
 }
 
-/**
- * Get recently discussed symbols
- */
-export function getRecentSymbols(limit = 10): ConversationSymbol[] {
-  const db = getDb();
-  const rows = db.prepare(`
-    SELECT id, session_id, symbol, mentioned_at, context
-    FROM conversation_symbols
-    ORDER BY mentioned_at DESC
-    LIMIT ?
-  `).all(limit) as Array<{
-    id: number;
-    session_id: number;
-    symbol: string;
-    mentioned_at: string;
-    context: string | null;
-  }>;
-
-  return rows.map(row => ({
-    id: row.id,
-    sessionId: row.session_id,
-    symbol: row.symbol,
-    mentionedAt: new Date(row.mentioned_at),
-    context: row.context,
-  }));
-}
-
-/**
- * Get unique symbols discussed in a session
- */
-export function getSessionSymbols(sessionId: number): string[] {
-  const db = getDb();
-  const rows = db.prepare(`
-    SELECT DISTINCT symbol
-    FROM conversation_symbols
-    WHERE session_id = ?
-    ORDER BY mentioned_at DESC
-  `).all(sessionId) as Array<{ symbol: string }>;
-
-  return rows.map(row => row.symbol);
-}
-
-/**
- * Get symbols discussed across recent sessions with their context
- */
-export function getSymbolsWithContext(limit = 5): Array<{ symbol: string; context: string | null }> {
-  const db = getDb();
-  const rows = db.prepare(`
-    SELECT symbol, context
-    FROM conversation_symbols
-    WHERE mentioned_at > datetime('now', '-7 days')
-    GROUP BY symbol
-    ORDER BY MAX(mentioned_at) DESC
-    LIMIT ?
-  `).all(limit) as Array<{ symbol: string; context: string | null }>;
-
-  return rows;
-}
-
 // ═══════════════════════════════════════════════════════════════════════════
-// Context Building
+// Symbol Extraction
 // ═══════════════════════════════════════════════════════════════════════════
 
-/**
- * Build a context summary from recent conversation history
- */
-export function buildConversationContext(sessionId: number): string {
-  const messages = getSessionMessages(sessionId, 10);
-  const symbols = getSessionSymbols(sessionId);
-
-  if (messages.length === 0) {
-    return '';
-  }
-
-  const lines: string[] = [];
-
-  if (symbols.length > 0) {
-    lines.push(`Recently discussed symbols: ${symbols.slice(0, 5).join(', ')}`);
-  }
-
-  // Summarize recent conversation topics
-  const recentTopics = messages
-    .filter(m => m.role === 'user')
-    .slice(-3)
-    .map(m => m.content.substring(0, 100));
-
-  if (recentTopics.length > 0) {
-    lines.push(`Recent topics: ${recentTopics.join(' | ')}`);
-  }
-
-  return lines.join('\n');
-}
+/** Capitals people and models write that are not about a company, even if some are also symbols */
+const NOT_SYMBOLS = new Set([
+  'I', 'A', 'U', 'S', 'E', 'P', 'B', 'M', 'K', 'Q', 'Y',
+  'THE', 'AND', 'OR', 'IS', 'IT', 'TO', 'IN', 'ON', 'AT', 'BY', 'FOR', 'OF', 'AS', 'IF', 'BUT', 'NOT',
+  'ALL', 'ARE', 'BE', 'CAN', 'DO', 'HAS', 'HE', 'HIS', 'HOW', 'MY', 'NO', 'SO', 'UP', 'WE', 'YOU',
+  'BUY', 'SELL', 'HOLD', 'AM', 'PM', 'ET', 'EST', 'EDT', 'UTC', 'N', 'NA', 'OK', 'VS',
+  'US', 'USA', 'UK', 'EU', 'USD', 'EUR', 'GBP', 'JPY', 'CAD', 'NYSE',
+  'AI', 'CEO', 'CFO', 'IPO', 'SEC', 'FDA', 'FTC', 'DOJ', 'IRS', 'ETF', 'ETFS', 'REIT', 'ESG',
+  'GDP', 'CPI', 'PPI', 'PCE', 'PMI', 'FED', 'FOMC', 'ECB', 'OPEC', 'VIX',
+  'EPS', 'PE', 'PEG', 'PS', 'PB', 'EV', 'FCF', 'EBIT', 'ROE', 'ROA', 'ROI', 'DCF', 'NAV', 'AUM',
+  'YTD', 'YOY', 'QOQ', 'MOM', 'TTM', 'FY', 'CAGR', 'ATH', 'RSI', 'MACD',
+  'IV', 'OI', 'DTE', 'ITM', 'OTM', 'ATM',
+]);
 
 /**
  * Extract symbols from text (simple regex-based extraction)
  */
 export function extractSymbolsFromText(text: string): string[] {
-  // Match common stock symbol patterns: 1-5 uppercase letters
   const matches = text.match(/\b[A-Z]{1,5}\b/g) ?? [];
-
-  // Filter out common words that aren't symbols
-  const commonWords = new Set([
-    'I', 'A', 'THE', 'AND', 'OR', 'IS', 'IT', 'TO', 'IN', 'ON', 'AT', 'BY',
-    'FOR', 'OF', 'AS', 'IF', 'BUT', 'NOT', 'ALL', 'ARE', 'BE', 'CAN', 'DO',
-    'HAS', 'HE', 'HIS', 'HOW', 'MY', 'NO', 'SO', 'UP', 'WE', 'YOU', 'ETF',
-    'AI', 'CEO', 'CFO', 'IPO', 'SEC', 'FDA', 'EPS', 'P', 'E', 'PE', 'PEG',
-  ]);
-
-  return [...new Set(matches.filter(m => !commonWords.has(m)))];
+  return [...new Set(matches.filter(m => !NOT_SYMBOLS.has(m)))];
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -396,15 +302,15 @@ export function getAllSessions(limit = 10): Array<ChatSession & { messageCount: 
 
   return rows.map(row => ({
     id: row.id,
-    startedAt: new Date(row.started_at),
-    lastActiveAt: new Date(row.last_active_at),
+    startedAt: fromDbTime(row.started_at),
+    lastActiveAt: fromDbTime(row.last_active_at),
     contextSummary: row.context_summary,
     messageCount: row.message_count,
   }));
 }
 
 /**
- * Search messages across all sessions
+ * Find the latest messages containing a text, oldest first
  */
 export function searchMessages(query: string, limit = 20): ChatMessage[] {
   const db = getDb();
@@ -413,40 +319,25 @@ export function searchMessages(query: string, limit = 20): ChatMessage[] {
     SELECT id, session_id, role, content, tool_calls, tool_results, created_at
     FROM chat_messages
     WHERE content LIKE ?
-    ORDER BY created_at DESC
+    ORDER BY id DESC
     LIMIT ?
-  `).all(searchPattern, limit) as Array<{
-    id: number;
-    session_id: number;
-    role: string;
-    content: string;
-    tool_calls: string | null;
-    tool_results: string | null;
-    created_at: string;
-  }>;
+  `).all(searchPattern, limit) as MessageRow[];
 
-  return rows.map(row => ({
-    id: row.id,
-    sessionId: row.session_id,
-    role: row.role as 'user' | 'assistant' | 'system',
-    content: row.content,
-    toolCalls: row.tool_calls,
-    toolResults: row.tool_results,
-    createdAt: new Date(row.created_at),
-  }));
+  return rows.reverse().map(toMessage);
 }
 
 /**
- * Get all tracked symbols with their contexts
+ * Get recently discussed symbols, each once with its latest mention
  */
 export function getAllTrackedSymbols(limit = 20): ConversationSymbol[] {
   const db = getDb();
+  // SQLite fills the other columns from the row with the highest id
   const rows = db.prepare(`
-    SELECT id, session_id, symbol, mentioned_at, context
+    SELECT MAX(id) AS id, session_id, symbol, mentioned_at, context
     FROM conversation_symbols
-    ORDER BY mentioned_at DESC
-    LIMIT ?
-  `).all(limit) as Array<{
+    GROUP BY symbol
+    ORDER BY MAX(id) DESC
+  `).all() as Array<{
     id: number;
     session_id: number;
     symbol: string;
@@ -454,13 +345,17 @@ export function getAllTrackedSymbols(limit = 20): ConversationSymbol[] {
     context: string | null;
   }>;
 
-  return rows.map(row => ({
-    id: row.id,
-    sessionId: row.session_id,
-    symbol: row.symbol,
-    mentionedAt: new Date(row.mentioned_at),
-    context: row.context,
-  }));
+  return rows
+    // Earlier versions saved words like GDP as symbols
+    .filter(row => !NOT_SYMBOLS.has(row.symbol))
+    .slice(0, limit)
+    .map(row => ({
+      id: row.id,
+      sessionId: row.session_id,
+      symbol: row.symbol,
+      mentionedAt: fromDbTime(row.mentioned_at),
+      context: row.context,
+    }));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
