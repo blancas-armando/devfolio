@@ -5,12 +5,15 @@
  */
 
 import React, { useState, useCallback } from 'react';
-import { render } from 'ink';
+import { createRequire } from 'module';
+import { render, useApp, useInput } from 'ink';
 import { closeDb } from './db/index.js';
 import { App } from './app/App.js';
 import { loadEnv } from './app/env.js';
 import { SetupWizard } from './setup/SetupWizard.js';
 import { resetAIClient } from './ai/client.js';
+
+const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
 
 loadEnv();
 
@@ -36,6 +39,12 @@ process.on('SIGINT', () => {
  */
 function EntryPoint(): React.ReactElement {
   const [showWizard, setShowWizard] = useState(false);
+  const { exit } = useApp();
+
+  // The app cancels a running command first; the wizard just quits
+  useInput((input, key) => {
+    if (key.ctrl && input === 'c') exit();
+  }, { isActive: showWizard });
 
   const handleComplete = useCallback(() => {
     resetAIClient();
@@ -46,11 +55,11 @@ function EntryPoint(): React.ReactElement {
     return <SetupWizard onComplete={handleComplete} onCancel={() => setShowWizard(false)} />;
   }
 
-  return <App onSetup={() => setShowWizard(true)} />;
+  return <App version={version} onSetup={() => setShowWizard(true)} />;
 }
 
 // Render the Ink app
-const { waitUntilExit } = render(<EntryPoint />);
+const { waitUntilExit } = render(<EntryPoint />, { exitOnCtrlC: false });
 
 // Wait for exit
 waitUntilExit().then(() => {
