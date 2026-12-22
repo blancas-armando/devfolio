@@ -5,6 +5,7 @@
 
 import { Jimp } from 'jimp';
 import { getDb } from '../db/index.js';
+import { fromDbTime } from '../db/time.js';
 
 // ASCII characters from darkest to lightest
 const ASCII_CHARS = ' .:-=+*#%@';
@@ -42,7 +43,7 @@ function getCachedLogo(symbol: string): string | null {
     if (!row) return null;
 
     // Check if cache is still valid
-    const cachedAt = new Date(row.cached_at).getTime();
+    const cachedAt = fromDbTime(row.cached_at).getTime();
     if (Date.now() - cachedAt > CACHE_TTL_MS) {
       // Cache expired, delete it
       db.prepare('DELETE FROM logo_cache WHERE symbol = ?').run(symbol.toUpperCase());

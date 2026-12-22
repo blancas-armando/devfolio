@@ -1,6 +1,7 @@
 import { homedir } from 'os';
 import { join } from 'path';
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
+import { readFileSync, writeFileSync, existsSync } from 'fs';
+import { ensureDataDir } from './index.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Pulse Configuration Types
@@ -113,11 +114,7 @@ const DEFAULT_CONFIG: AppConfig = {
 // ═══════════════════════════════════════════════════════════════════════════
 
 function getConfigPath(): string {
-  const dataDir = join(homedir(), '.devfolio');
-  if (!existsSync(dataDir)) {
-    mkdirSync(dataDir, { recursive: true });
-  }
-  return join(dataDir, 'config.json');
+  return join(ensureDataDir(), 'config.json');
 }
 
 export function getConfig(): AppConfig {

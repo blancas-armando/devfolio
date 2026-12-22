@@ -4,6 +4,7 @@
  */
 
 import { getDb } from './index.js';
+import { fromDbTime } from './time.js';
 import type { Quote } from '../types/index.js';
 
 export interface CachedQuote extends Quote {
@@ -13,6 +14,21 @@ export interface CachedQuote extends Quote {
 
 // Quotes older than 4 hours are considered stale
 const STALE_THRESHOLD_MS = 4 * 60 * 60 * 1000;
+
+type CacheRow = { data: string; cached_at: string };
+
+/** Null for a damaged row: it only costs one saved price, so it must not hide the others */
+function toCachedQuote(row: CacheRow): CachedQuote | null {
+  try {
+    const quote = JSON.parse(row.data) as Quote | null;
+    if (typeof quote?.symbol !== 'string' || typeof quote.price !== 'number') return null;
+
+    const cachedAt = fromDbTime(row.cached_at);
+    return { ...quote, cachedAt, isStale: Date.now() - cachedAt.getTime() > STALE_THRESHOLD_MS };
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Save a quote to persistent cache
@@ -50,22 +66,12 @@ export function cacheQuotes(quotes: Quote[]): void {
  */
 export function getCachedQuote(symbol: string): CachedQuote | null {
   const db = getDb();
-  const stmt = db.prepare<[string], { data: string; cached_at: string }>(`
+  const stmt = db.prepare<[string], CacheRow>(`
     SELECT data, cached_at FROM quote_cache WHERE symbol = ?
   `);
 
   const row = stmt.get(symbol);
-  if (!row) return null;
-
-  const quote = JSON.parse(row.data) as Quote;
-  const cachedAt = new Date(row.cached_at);
-  const isStale = Date.now() - cachedAt.getTime() > STALE_THRESHOLD_MS;
-
-  return {
-    ...quote,
-    cachedAt,
-    isStale,
-  };
+  return row ? toCachedQuote(row) : null;
 }
 
 /**
@@ -76,17 +82,11 @@ export function getCachedQuotes(symbols: string[]): CachedQuote[] {
 
   const db = getDb();
   const placeholders = symbols.map(() => '?').join(',');
-  const stmt = db.prepare<string[], { data: string; cached_at: string }>(`
+  const stmt = db.prepare<string[], CacheRow>(`
     SELECT data, cached_at FROM quote_cache WHERE symbol IN (${placeholders})
   `);
 
-  const rows = stmt.all(...symbols);
-  return rows.map(row => {
-    const quote = JSON.parse(row.data) as Quote;
-    const cachedAt = new Date(row.cached_at);
-    const isStale = Date.now() - cachedAt.getTime() > STALE_THRESHOLD_MS;
-    return { ...quote, cachedAt, isStale };
-  });
+  return stmt.all(...symbols).flatMap(row => toCachedQuote(row) ?? []);
 }
 
 /**
@@ -94,17 +94,11 @@ export function getCachedQuotes(symbols: string[]): CachedQuote[] {
  */
 export function getAllCachedQuotes(): CachedQuote[] {
   const db = getDb();
-  const stmt = db.prepare<[], { data: string; cached_at: string }>(`
+  const stmt = db.prepare<[], CacheRow>(`
     SELECT data, cached_at FROM quote_cache ORDER BY cached_at DESC
   `);
 
-  const rows = stmt.all();
-  return rows.map(row => {
-    const quote = JSON.parse(row.data) as Quote;
-    const cachedAt = new Date(row.cached_at);
-    const isStale = Date.now() - cachedAt.getTime() > STALE_THRESHOLD_MS;
-    return { ...quote, cachedAt, isStale };
-  });
+  return stmt.all().flatMap(row => toCachedQuote(row) ?? []);
 }
 
 /**
