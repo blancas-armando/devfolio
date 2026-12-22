@@ -45,7 +45,7 @@ export const SECTIONS: Section[] = [
   { id: 'item4', name: 'Mine Safety', pattern: /Item\s*4\.?\s*Mine\s*Safety/i },
   { id: 'item5', name: 'Market for Common Equity', pattern: /Item\s*5\.?\s*Market/i },
   { id: 'item6', name: 'Selected Financial Data', pattern: /Item\s*6\.?\s*Selected/i },
-  { id: 'item7', name: "MD&A", pattern: /Item\s*7\.?\s*Management['']?s?\s*Discussion/i },
+  { id: 'item7', name: "MD&A", pattern: /Item\s*7\.?\s*Management.?s?\s*Discussion/i },
   { id: 'item7a', name: 'Quantitative Risk', pattern: /Item\s*7A\.?\s*Quantitative/i },
   { id: 'item8', name: 'Financial Statements', pattern: /Item\s*8\.?\s*Financial\s*Statements/i },
   { id: 'item9', name: 'Disagreements with Accountants', pattern: /Item\s*9\.?\s*Changes.*Disagreements/i },
@@ -56,6 +56,12 @@ export const SECTIONS: Section[] = [
   { id: 'item13', name: 'Related Transactions', pattern: /Item\s*13\.?\s*Certain\s*Relationships/i },
   { id: 'item14', name: 'Principal Accountant Fees', pattern: /Item\s*14\.?\s*Principal\s*Accountant/i },
   { id: 'item15', name: 'Exhibits', pattern: /Item\s*15\.?\s*Exhibits/i },
+  // 10-Q reports number the same topics differently
+  { id: 'q-item1', name: 'Financial Statements', pattern: /Item\s*1\.?\s*Financial\s*Statements/i },
+  { id: 'q-item2', name: 'MD&A', pattern: /Item\s*2\.?\s*Management.?s?\s*Discussion/i },
+  { id: 'q-item3', name: 'Quantitative Risk', pattern: /Item\s*3\.?\s*Quantitative/i },
+  { id: 'q-item4', name: 'Controls and Procedures', pattern: /Item\s*4\.?\s*Controls/i },
+  { id: 'q2-item1', name: 'Legal Proceedings', pattern: /Item\s*1\.?\s*Legal/i },
 ];
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -96,10 +102,10 @@ export function detectSections(text: string): DetectedSection[] {
   const matches: Array<{ section: Section; index: number }> = [];
 
   for (const section of SECTIONS) {
-    const match = normalizedText.match(section.pattern);
-    if (match && match.index !== undefined) {
-      matches.push({ section, index: match.index });
-    }
+    // Headings start a line. The table of contents lists them first, so the last one is the real one.
+    const heading = new RegExp(`^\\s*${section.pattern.source}`, 'gim');
+    const match = [...normalizedText.matchAll(heading)].at(-1);
+    if (match) matches.push({ section, index: match.index });
   }
 
   // Sort by position
@@ -136,7 +142,7 @@ export function detectSections(text: string): DetectedSection[] {
  */
 export function chunkText(text: string, sectionName: string): Chunk[] {
   const chunks: Chunk[] = [];
-  const paragraphs = text.split(/\n\n+/);
+  const paragraphs = text.split(/\n+/);
 
   let currentChunk = '';
   let chunkIndex = 0;
@@ -157,9 +163,9 @@ export function chunkText(text: string, sectionName: string): Chunk[] {
       }
       // Start new chunk with overlap
       const overlap = getOverlapText(currentChunk);
-      currentChunk = overlap + para;
+      currentChunk = overlap ? `${overlap}\n${para}` : para;
     } else {
-      currentChunk += (currentChunk ? '\n\n' : '') + para;
+      currentChunk += (currentChunk ? '\n' : '') + para;
     }
 
     // If current chunk is at target size, save it
@@ -228,7 +234,7 @@ export function processAndStoreFiling(
       processed_at = CURRENT_TIMESTAMP
   `);
 
-  const result = insertFiling.run(
+  insertFiling.run(
     metadata.symbol.toUpperCase(),
     metadata.form,
     metadata.filingDate,
@@ -238,15 +244,9 @@ export function processAndStoreFiling(
   );
 
   // Get filing ID
-  let filingId: number;
-  if (result.changes > 0 && result.lastInsertRowid) {
-    filingId = result.lastInsertRowid as number;
-  } else {
-    const existing = db.prepare(
-      'SELECT id FROM sec_filings WHERE accession_number = ?'
-    ).get(metadata.accessionNumber) as { id: number };
-    filingId = existing.id;
-  }
+  const { id: filingId } = db.prepare(
+    'SELECT id FROM sec_filings WHERE accession_number = ?'
+  ).get(metadata.accessionNumber) as { id: number };
 
   // Clear existing chunks for this filing
   db.prepare('DELETE FROM filing_chunks WHERE filing_id = ?').run(filingId);

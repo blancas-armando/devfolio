@@ -184,10 +184,20 @@ export function searchSection(
 }
 
 /**
- * Get risk factors comparison across filings
+ * The start of the risk factors in each of the latest filings that have them
  */
 export function compareRiskFactors(symbol: string, limit: number = 3): SearchResult[] {
-  return searchSection('Risk Factors', symbol, limit);
+  return searchSection('Risk Factors', symbol, 1000)
+    .filter((chunk, i, chunks) => chunks.findIndex(other => other.filingId === chunk.filingId) === i)
+    .slice(0, limit);
+}
+
+/** The part of a passage around the first word searched for */
+export function previewAround(content: string, query: string, length = 200): string {
+  const text = content.replace(/\s+/g, ' ');
+  const positions = query.replaceAll('"', '').split(/\s+/).map(word => text.toLowerCase().indexOf(word.toLowerCase())).filter(i => i >= 0);
+  const start = positions.length > 0 ? Math.max(0, Math.min(...positions) - length / 2) : 0;
+  return `${start > 0 ? '...' : ''}${text.slice(start, start + length).trim()}${start + length < text.length ? '...' : ''}`;
 }
 
 /**
