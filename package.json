@@ -46,7 +46,7 @@
     "@inkjs/ui": "^2.0.0",
     "@mozilla/readability": "^0.6.0",
     "asciichart": "^1.5.25",
-    "better-sqlite3": "^11.6.0",
+    "better-sqlite3": "~12.1.1",
     "chalk": "^5.3.0",
     "dotenv": "^16.4.7",
     "groq-sdk": "^0.8.0",
