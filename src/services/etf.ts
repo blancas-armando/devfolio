@@ -171,8 +171,7 @@ export async function getETFProfile(symbol: string): Promise<ETFProfile | null> 
       category: fundProfile?.categoryName ?? null,
       inceptionDate: stats?.fundInceptionDate ? new Date(stats.fundInceptionDate) : null,
 
-      // Data timestamp
-      asOfDate: new Date(),
+      asOfDate: price.regularMarketTime ?? null,
 
       // Price & Yield
       price: price.regularMarketPrice,

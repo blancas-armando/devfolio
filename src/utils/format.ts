@@ -75,11 +75,17 @@ export function formatVolume(volume: number): string {
   return formatNumber(volume, true);
 }
 
-export function formatDate(date: Date): string {
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-  }).format(date);
+/**
+ * The day of an event, such as "Jan 6". Yahoo sends an ex-dividend date as midnight UTC, which in
+ * local time is still the day before in America.
+ */
+export function formatEventDate(date: Date, parts: Intl.DateTimeFormatOptions = {}): string {
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...parts, timeZone: 'UTC' });
+}
+
+/** The moment a price is from, in the user's own time: "Dec 22, 2026, 4:00 PM" */
+export function formatMoment(date: Date): string {
+  return date.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
 export function formatTime(date: Date): string {

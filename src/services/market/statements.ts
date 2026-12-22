@@ -13,7 +13,11 @@ export type StatementRow = {
   data: Record<string, unknown>;
 };
 
-export type TrailingCashFlow = {
+export type TrailingResults = {
+  /** In percent */
+  operatingMargin: number | null;
+  /** The margin leaves out special charges, as the reported figure is missing */
+  isOperatingMarginAdjusted: boolean;
   operatingCashFlow: number | null;
   /** Money spent on equipment and buildings, as a positive number */
   capitalExpenditures: number | null;
@@ -32,6 +36,41 @@ export function getNumber(row: StatementRow, ...fields: string[]): number | null
   }
   return null;
 }
+
+/**
+ * Yahoo's operatingRevenue differs from the reported total for many companies: 57B for Delta in a year
+ * of 72B. Cost of revenue plus gross profit gives the total. Banks and insurers have neither of those
+ * nor operating income, and their figure can be far off, so they get none.
+ */
+export function getRevenue(row: StatementRow): number | null {
+  const total = getNumber(row, 'totalRevenue');
+  if (total !== null) return total;
+
+  const cost = getNumber(row, 'costOfRevenue');
+  const grossProfit = getNumber(row, 'grossProfit');
+  if (cost !== null && grossProfit !== null) return cost + grossProfit;
+  return getNumber(row, 'operatingIncome') !== null ? getNumber(row, 'operatingRevenue') : null;
+}
+
+/** Whether there is a revenue figure that getRevenue doesn't trust */
+export function isRevenueHidden(rows: StatementRow[]): boolean {
+  return rows.some(row => getRevenue(row) === null && getNumber(row, 'operatingRevenue') !== null);
+}
+
+/** What a company reported, or Yahoo's own version without special charges when that is all there is */
+export type ReportedAmount = { amount: number | null; isAdjusted: boolean };
+
+function preferReported(row: StatementRow, reported: string, adjusted: string): ReportedAmount {
+  const amount = getNumber(row, reported);
+  if (amount !== null) return { amount, isAdjusted: false };
+  const fallback = getNumber(row, adjusted);
+  return { amount: fallback, isAdjusted: fallback !== null };
+}
+
+export const getOperatingIncome = (row: StatementRow): ReportedAmount =>
+  preferReported(row, 'totalOperatingIncomeAsReported', 'operatingIncome');
+
+export const getEbitda = (row: StatementRow): ReportedAmount => preferReported(row, 'EBITDA', 'normalizedEBITDA');
 
 /** Operating cash flow minus capital expenditure, which Yahoo sends as a negative number */
 export function getFreeCashFlow(row: StatementRow): number | null {
@@ -61,25 +100,29 @@ export async function getStatements(symbol: string, type: StatementType, years: 
 }
 
 /**
- * Cash flow over the last four quarters. Yahoo's own summary figure for free cash flow is
- * something else: 3B for Microsoft in a year when it was 60B.
+ * Results over the last four quarters. Yahoo's own summary figures are something else: a free cash
+ * flow of 3B for Microsoft in a year when it was 60B, and an operating margin without special charges.
  */
-export async function getTrailingCashFlow(symbol: string): Promise<TrailingCashFlow> {
-  const cacheKey = `trailing-cash-flow:${symbol}`;
-  const cached = getCached<TrailingCashFlow>(cacheKey);
+export async function getTrailingResults(symbol: string): Promise<TrailingResults> {
+  const cacheKey = `trailing-results:${symbol}`;
+  const cached = getCached<TrailingResults>(cacheKey);
   if (cached) return cached;
 
   try {
     const [latest] = await getStatements(symbol, 'trailing', 2);
     const spending = latest ? getNumber(latest, 'capitalExpenditure') : null;
-    const cashFlow = {
+    const revenue = latest ? getRevenue(latest) : null;
+    const operatingIncome = latest ? getOperatingIncome(latest) : { amount: null, isAdjusted: false };
+    const results = {
+      operatingMargin: revenue && operatingIncome.amount !== null ? (operatingIncome.amount / revenue) * 100 : null,
+      isOperatingMarginAdjusted: operatingIncome.isAdjusted,
       operatingCashFlow: latest ? getNumber(latest, 'operatingCashFlow') : null,
       capitalExpenditures: spending !== null ? -spending : null,
       freeCashFlow: latest ? getFreeCashFlow(latest) : null,
     };
-    setCache(cacheKey, cashFlow, CACHE_TTL.fundamentals);
-    return cashFlow;
+    setCache(cacheKey, results, CACHE_TTL.fundamentals);
+    return results;
   } catch {
-    return { operatingCashFlow: null, capitalExpenditures: null, freeCashFlow: null };
+    return { operatingMargin: null, isOperatingMarginAdjusted: false, operatingCashFlow: null, capitalExpenditures: null, freeCashFlow: null };
   }
 }

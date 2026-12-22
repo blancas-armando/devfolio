@@ -8,12 +8,13 @@
 import React from 'react';
 import { Box as InkBox, Text } from 'ink';
 import type { EarningsReport } from '../../services/earnings.js';
+import { HIDDEN_REVENUE_NOTE } from '../../constants/index.js';
 import { WrappedText } from '../../components/output/WrappedText.js';
 import { describeFiling } from '../news/FilingsList.js';
 import { Panel, PanelRow, Section } from '../../components/core/Panel/index.js';
 import { palette, semantic } from '../../design/tokens.js';
 import { symbols } from '../../design/symbols.js';
-import { formatChange, formatLargeMoney, formatMoney, formatPercent } from '../../utils/format.js';
+import { formatEventDate, formatLargeMoney, formatMoney, formatPercent } from '../../utils/format.js';
 
 export interface EarningsReportProps {
   report: EarningsReport;
@@ -35,9 +36,10 @@ function formatFigure(value: number | string | null, unit: string, currencies: C
 }
 
 // Quarterly result row
-function QuarterlyRow({ quarter, revenue, eps, comment }: {
+function QuarterlyRow({ quarter, revenue, netIncome, eps, comment }: {
   quarter: string;
   revenue: string;
+  netIncome: string;
   eps: string;
   comment: string | null;
 }): React.ReactElement {
@@ -51,7 +53,10 @@ function QuarterlyRow({ quarter, revenue, eps, comment }: {
       <InkBox width={14}>
         <Text color={palette.textTertiary}>{revenue}</Text>
       </InkBox>
-      <InkBox width={10}>
+      <InkBox width={14}>
+        <Text color={palette.text}>{netIncome}</Text>
+      </InkBox>
+      <InkBox width={11}>
         <Text color={palette.text}>{eps}</Text>
       </InkBox>
       <InkBox width={10}>
@@ -136,9 +141,9 @@ function EstimateRow({ label, current, next }: { label: string; current: string;
 
 export function EarningsReportView({ report }: EarningsReportProps): React.ReactElement {
   const profile = report.profile;
-  const { beatRate, avgSurprise, consecutiveBeats, estimates } = report;
+  const { beatRate, consecutiveBeats, estimates } = report;
   const currencies: Currencies = { eps: report.epsCurrency, statements: profile?.financialCurrency };
-  const formatRevenue = (value: number | null): string => formatLargeMoney(value, currencies.statements);
+  const formatStatement = (value: number | null): string => formatLargeMoney(value, currencies.statements);
   const formatEps = (value: number | null): string => value === null ? 'N/A' : formatMoney(value, currencies.eps);
 
   return (
@@ -153,7 +158,7 @@ export function EarningsReportView({ report }: EarningsReportProps): React.React
           <>
             <Text color={palette.textTertiary}> {symbols.bullet} Next: </Text>
             <Text color={palette.accent}>
-              {report.nextEarningsDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+              {formatEventDate(report.nextEarningsDate, { year: 'numeric' })}
             </Text>
           </>
         )}
@@ -174,11 +179,8 @@ export function EarningsReportView({ report }: EarningsReportProps): React.React
 
       {/* Beat/Miss Summary */}
       {beatRate !== null && (
-        <Section title="Track Record">
+        <Section title="Track Record (adjusted EPS)">
           <LabelRow label="Beat Rate" value={`${beatRate.toFixed(0)}%`} color={beatRate >= 75 ? semantic.positive : beatRate >= 50 ? semantic.warning : semantic.negative} />
-          {avgSurprise !== null && (
-            <LabelRow label="Avg Surprise" value={formatChange(avgSurprise)} color={avgSurprise >= 0 ? semantic.positive : semantic.negative} />
-          )}
           {consecutiveBeats !== null && <LabelRow label="Consecutive Beats" value={String(consecutiveBeats)} />}
         </Section>
       )}
@@ -198,18 +200,24 @@ export function EarningsReportView({ report }: EarningsReportProps): React.React
           <PanelRow>
             <InkBox width={10}><Text color={palette.textTertiary}>Quarter</Text></InkBox>
             <InkBox width={14}><Text color={palette.textTertiary}>Revenue</Text></InkBox>
-            <InkBox width={10}><Text color={palette.textTertiary}>EPS</Text></InkBox>
-            <InkBox width={10}><Text color={palette.textTertiary}>Result</Text></InkBox>
+            <InkBox width={14}><Text color={palette.textTertiary}>Net Income</Text></InkBox>
+            <InkBox width={11}><Text color={palette.textTertiary}>Adj. EPS</Text></InkBox>
+            <InkBox width={10}><Text color={palette.textTertiary}>vs Est</Text></InkBox>
           </PanelRow>
           {report.quarterlyResults.slice(0, 4).map((q) => (
             <QuarterlyRow
               key={q.quarter}
               quarter={q.quarter}
-              revenue={formatRevenue(q.revenue.actual)}
+              revenue={formatStatement(q.revenue.actual)}
+              netIncome={formatStatement(q.netIncome.actual)}
               eps={formatEps(q.eps.actual)}
               comment={q.eps.comment}
             />
           ))}
+          <PanelRow>
+            <Text color={palette.textTertiary}>Adjusted EPS leaves out one-off items; net income includes them.</Text>
+          </PanelRow>
+          {report.isRevenueHidden && <PanelRow><Text color={palette.textTertiary}>{HIDDEN_REVENUE_NOTE}</Text></PanelRow>}
         </Section>
       )}
 
@@ -262,7 +270,7 @@ export function EarningsReportView({ report }: EarningsReportProps): React.React
       {/* Forward Estimates */}
       <Section title="Analyst Estimates">
         <PanelRow>
-          <InkBox width={LABEL_WIDTH}><Text color={palette.textTertiary}>EPS</Text></InkBox>
+          <InkBox width={LABEL_WIDTH}><Text color={palette.textTertiary}>Adjusted EPS</Text></InkBox>
           <InkBox width={VALUE_WIDTH}><Text color={palette.textTertiary}>Current</Text></InkBox>
           <Text color={palette.textTertiary}>Next</Text>
         </PanelRow>

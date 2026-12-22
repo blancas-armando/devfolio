@@ -49,6 +49,15 @@ describe('StockProfile', () => {
     expect(lineWith(frame, 'Free Cash Flow')).toContain('-NT$120.00B');
   });
 
+  it("says why a bank's revenue is missing", () => {
+    const bank: CompanyProfile = {
+      ...profile, sector: 'Financial Services', revenue: null, revenueGrowth: null, grossMargin: null, operatingMargin: null, profitMargin: null, freeCashFlow: null,
+    };
+    const frame = renderAt(80, <StockProfile profile={bank} />).lastFrame().trim();
+    expect(frame).toMatch(/Financials.*\n.*Revenue isn't shown/);
+    expect(isEvenBox(frame)).toBe(true);
+  });
+
   it('shows related stocks in their own currency, long symbols and prices included', () => {
     const related = { symbol: '000660.KS', name: 'SK hynix', price: 1182000, currency: 'KRW', changePercent: -5.2, marketCap: null, peRatio: null, score: 1 };
     const frame = renderAt(80, <StockProfile profile={profile} relatedStocks={[related]} />).lastFrame().trim();

@@ -12,6 +12,7 @@ import { WrappedText } from '../../components/output/WrappedText.js';
 import { Panel, PanelRow, Section } from '../../components/core/Panel/index.js';
 import { palette, semantic } from '../../design/tokens.js';
 import { symbols } from '../../design/symbols.js';
+import { FinancialNotes } from '../stock/FinancialNotes.js';
 import { formatLargeMoney, formatMoney, formatPercent, formatPercentValue, majorCurrency } from '../../utils/format.js';
 
 export interface ResearchReportProps {
@@ -135,7 +136,7 @@ export function ResearchReportView({ report }: ResearchReportProps): React.React
         <PanelRow>
           <InkBox width={36}>
             <MetricRow
-              label="Revenue Growth"
+              label="Qtr Revenue YoY"
               value={formatPercentValue(profile.revenueGrowth)}
               valueColor={profile.revenueGrowth === null ? palette.text : profile.revenueGrowth >= 0 ? semantic.positive : semantic.negative}
             />
@@ -154,12 +155,13 @@ export function ResearchReportView({ report }: ResearchReportProps): React.React
         </PanelRow>
         <PanelRow>
           <InkBox width={36}>
-            <MetricRow label="Operating Margin" value={formatPercentValue(profile.operatingMargin, false)} />
+            <MetricRow label={`Operating Margin${profile.isOperatingMarginAdjusted ? '*' : ''}`} value={formatPercentValue(profile.operatingMargin, false)} />
           </InkBox>
           <InkBox width={36}>
             <MetricRow label="Free Cash Flow" value={formatLargeMoney(profile.freeCashFlow, profile.financialCurrency)} />
           </InkBox>
         </PanelRow>
+        <FinancialNotes stocks={[profile]} />
         <PanelRow>
           <InkBox width={72}>
             <WrappedText color={palette.textSecondary} text={report.financialHighlights} />

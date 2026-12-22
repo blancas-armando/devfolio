@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { analyzeBeatsAndMisses, mergeQuarters } from './earnings.js';
+import { analyzeBeatsAndMisses, findYearAgoQuarter, mergeQuarters } from './earnings.js';
 
 const eps = (quarter: string, epsActual: number, epsEstimate: number) => ({ quarter: new Date(quarter), epsActual, epsEstimate });
 const statement = (endDate: string, totalRevenue: number) => ({ endDate: new Date(endDate), data: { totalRevenue } });
@@ -23,5 +23,12 @@ it('includes a quarter that has earnings per share but no statement yet', () => 
 it('has no track record without earnings per share', () => {
   const record = analyzeBeatsAndMisses(mergeQuarters([statement('2026-06-30', 20)], []));
 
-  expect(record).toEqual({ beatRate: null, avgSurprise: null, consecutiveBeats: null });
+  expect(record).toEqual({ beatRate: null, consecutiveBeats: null });
+});
+
+it('finds the year-ago quarter by its date, also when a quarter is missing', () => {
+  const newestFirst = ['2026-09-30', '2026-06-30', '2025-12-31', '2025-09-30'].map(date => statement(date, 1));
+
+  expect(findYearAgoQuarter(mergeQuarters(newestFirst, []))?.quarter).toBe('Sep 2025');
+  expect(findYearAgoQuarter(mergeQuarters(newestFirst.slice(0, 3), []))).toBeNull();
 });

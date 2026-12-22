@@ -462,13 +462,10 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
   if (cmd === 'w' || cmd === 'watchlist') {
     try {
       const symbols = getWatchlist();
-      if (symbols.length === 0) {
-        dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<WatchlistView quotes={[]} />) });
-        return;
-      }
+      const held = getHoldings().map(holding => holding.symbol);
       const [quotes, calendar] = await Promise.all([
         getQuotes(symbols),
-        getEventsCalendar(symbols),
+        getEventsCalendar([...new Set([...symbols, ...held])]),
       ]);
       dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<WatchlistView quotes={quotes} calendar={calendar} />) });
     } catch (error) {
