@@ -209,7 +209,7 @@ export const emptyStatePresets = {
     icon: 'chart',
     compact,
     actions: [
-      { label: 'Add position', command: 'add AAPL 10 150.00', primary: true },
+      { label: 'Add position', command: 'add 10 AAPL at 150', primary: true },
     ],
   }),
 

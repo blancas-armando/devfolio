@@ -4,7 +4,8 @@
  */
 
 import chalk from 'chalk';
-import { formatCurrency, formatPercent } from '../../utils/format.js';
+import { formatCurrency, formatMoney, formatPercent } from '../../utils/format.js';
+import { totalsByCurrency } from '../../utils/portfolioTotals.js';
 import { drawBox, stripAnsi } from '../ui.js';
 import { getWatchlist } from '../../db/watchlist.js';
 import { getPortfolio } from '../../db/portfolio.js';
@@ -107,13 +108,12 @@ export async function showPortfolio(): Promise<void> {
 
   console.log('');
 
-  const isUp = portfolio.totalGain >= 0;
-  const arrow = isUp ? '▲' : '▼';
-  const gainColor = isUp ? chalk.green : chalk.red;
-
   const lines: string[] = [];
-  lines.push(`${chalk.dim('Total Value:')} ${chalk.bold.white(formatCurrency(portfolio.totalValue))}`);
-  lines.push(`${chalk.dim('Total Gain:')}  ${gainColor(`${arrow} ${formatCurrency(portfolio.totalGain)} (${formatPercent(portfolio.totalGainPercent)})`)}`);
+  for (const { currency, value, gain, gainPercent } of totalsByCurrency(portfolio.holdings)) {
+    const color = gain >= 0 ? chalk.green : chalk.red;
+    lines.push(`${chalk.dim('Total Value:')} ${chalk.bold.white(formatMoney(value, currency))}`);
+    lines.push(`${chalk.dim('Total Gain:')}  ${color(`${gain >= 0 ? '▲' : '▼'} ${formatMoney(gain, currency)} (${formatPercent(gainPercent)})`)}`);
+  }
   lines.push('');
   lines.push(chalk.dim('Holdings:'));
 
@@ -124,7 +124,7 @@ export async function showPortfolio(): Promise<void> {
     const hUp = gain >= 0;
     const hArrow = hUp ? '▲' : '▼';
     const hColor = hUp ? chalk.green : chalk.red;
-    lines.push(`  ${chalk.bold(h.symbol.padEnd(6))} ${String(h.shares).padEnd(4)} @ ${formatCurrency(price).padEnd(10)} ${hColor(`${hArrow} ${formatPercent(gainPct)}`)}`);
+    lines.push(`  ${chalk.bold(h.symbol.padEnd(6))} ${String(h.shares).padEnd(4)} @ ${formatMoney(price, h.currency).padEnd(10)} ${hColor(`${hArrow} ${formatPercent(gainPct)}`)}`);
   }
 
   drawBox('Portfolio', lines, 58);
