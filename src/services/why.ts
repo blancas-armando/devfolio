@@ -8,7 +8,7 @@ import { extractJson } from '../ai/json.js';
 import { buildWhyPrompt } from '../ai/promptLibrary.js';
 import { AIProviderError } from '../ai/errors.js';
 import { formatLargeMoney, formatMoney, formatPercentValue } from '../utils/format.js';
-import { getCompanyProfile, getNewsFeed, type NewsArticle } from './market.js';
+import { getCompanyProfile, getNewsFeed, getQuotes } from './market.js';
 
 export interface WhyExplanation {
   symbol: string;
@@ -40,6 +40,31 @@ function isWhyResponse(obj: unknown): obj is WhyResponse {
   );
 }
 
+/** Funds that follow each sector, by the names Yahoo gives sectors */
+const SECTOR_FUNDS: Record<string, string> = {
+  'Technology': 'XLK',
+  'Healthcare': 'XLV',
+  'Financial Services': 'XLF',
+  'Energy': 'XLE',
+  'Consumer Cyclical': 'XLY',
+  'Consumer Defensive': 'XLP',
+  'Industrials': 'XLI',
+  'Basic Materials': 'XLB',
+  'Real Estate': 'XLRE',
+  'Utilities': 'XLU',
+  'Communication Services': 'XLC',
+};
+
+/** How the S&P 500 and the sector moved, so a market-wide move isn't blamed on the company */
+async function describeMarket(sector: string): Promise<string> {
+  const names: Record<string, string> = { '^GSPC': 'S&P 500 today' };
+  if (sector in SECTOR_FUNDS) names[SECTOR_FUNDS[sector]] = `${sector} sector today`;
+
+  const quotes = await getQuotes(Object.keys(names)).catch(() => []);
+  // A saved price from an outage says nothing about today
+  return quotes.filter(quote => !quote.isStale).map(({ symbol, changePercent }) => `\n- ${names[symbol]}: ${formatPercentValue(changePercent)}`).join('');
+}
+
 export async function explainMovement(symbol: string): Promise<WhyExplanation | null> {
   const upperSymbol = symbol.toUpperCase();
 
@@ -49,14 +74,16 @@ export async function explainMovement(symbol: string): Promise<WhyExplanation | 
   if (!profile) return null;
 
   // Format news for AI
-  const recentNews = news.slice(0, 5);
-  const newsContext = recentNews.map((n: NewsArticle) => `- ${n.title} (${n.publisher})`).join('\n');
+  const newsContext = news
+    .slice(0, 10)
+    .map(({ title, publisher, publishedAt }) => `- ${publishedAt.toISOString().slice(0, 10)}: ${title} (${publisher})`)
+    .join('\n');
 
   // Format stock data for prompt
   const stockData = `- Current price: ${formatMoney(profile.price, profile.currency)}
 - Sector: ${profile.sector}
 - Market Cap: ${formatLargeMoney(profile.marketCap, profile.currency)}
-- YTD Return: ${formatPercentValue(profile.ytdReturn)}`;
+- YTD Return: ${formatPercentValue(profile.ytdReturn)}${await describeMarket(profile.sector)}`;
 
   const prompt = buildWhyPrompt(
     profile.symbol,
