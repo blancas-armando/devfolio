@@ -3,66 +3,58 @@
  * Fetches options chains and calculates Greeks using Yahoo Finance
  */
 
-import YahooFinance from 'yahoo-finance2';
-
-// Initialize Yahoo Finance client
-const yahooFinance = new YahooFinance({
-  suppressNotices: ['yahooSurvey'],
-  versionCheck: false,
-});
+import { nullIfUnknownSymbol, yahooFinance } from './market/client.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Types
 // ═══════════════════════════════════════════════════════════════════════════
 
-export interface OptionsContract {
+export type OptionsContract = {
   contractSymbol: string;
   strike: number;
   expiry: string;
   type: 'call' | 'put';
-  bid: number;
-  ask: number;
-  last: number;
-  change: number;
-  changePercent: number;
+  /** Null when nobody is quoting the contract, such as before the market opens */
+  bid: number | null;
+  ask: number | null;
   volume: number;
   openInterest: number;
-  impliedVolatility: number;
   inTheMoney: boolean;
-  // Greeks (calculated)
-  delta?: number;
-  gamma?: number;
-  theta?: number;
-  vega?: number;
-}
+  /** These come from the bid and ask, so they are null without one or after expiry */
+  impliedVolatility: number | null;
+  greeks: Greeks | null;
+};
 
-export interface OptionsExpiry {
+export type OptionsExpiry = {
   date: string;
   daysToExpiry: number;
   calls: OptionsContract[];
   puts: OptionsContract[];
-}
+};
 
-export interface OptionsChain {
+export type OptionsChain = {
   symbol: string;
   underlyingPrice: number;
+  /** Every date that has options, soonest first */
   expirations: string[];
-  chains: Record<string, OptionsExpiry>;
-}
+  /** The requested date, or the soonest; null when the requested date has no options */
+  expiry: OptionsExpiry | null;
+};
 
-export interface OptionsOverview {
+/** Volumes and volatility are for the nearest expiry only */
+export type OptionsOverview = {
   symbol: string;
   underlyingPrice: number;
+  nearestExpiry: string;
   totalCallVolume: number;
   totalPutVolume: number;
-  putCallRatio: number;
-  avgImpliedVolatility: number;
-  nearestExpiry: string;
-  nextEarnings: string | null;
+  putCallRatio: number | null;
+  /** Percent, averaged over the strikes closest to the stock price */
+  avgImpliedVolatility: number | null;
   unusualActivity: UnusualActivity[];
-}
+};
 
-export interface UnusualActivity {
+export type UnusualActivity = {
   contractSymbol: string;
   type: 'call' | 'put';
   strike: number;
@@ -70,8 +62,7 @@ export interface UnusualActivity {
   volume: number;
   openInterest: number;
   volumeOIRatio: number;
-  reason: string;
-}
+};
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Greeks Calculation (Black-Scholes)
@@ -98,311 +89,200 @@ function normalPDF(x: number): number {
   return Math.exp(-0.5 * x * x) / Math.sqrt(2 * Math.PI);
 }
 
-interface GreeksInput {
-  stockPrice: number;
-  strikePrice: number;
-  timeToExpiry: number; // in years
-  riskFreeRate: number;
-  impliedVolatility: number;
-  optionType: 'call' | 'put';
-}
-
-interface Greeks {
+type Greeks = {
   delta: number;
   gamma: number;
   theta: number;
   vega: number;
-}
+};
 
-function calculateGreeks(input: GreeksInput): Greeks {
-  const { stockPrice, strikePrice, timeToExpiry, riskFreeRate, impliedVolatility, optionType } = input;
+type OptionTerms = {
+  type: 'call' | 'put';
+  stockPrice: number;
+  strike: number;
+  /** In years, and more than zero */
+  timeToExpiry: number;
+};
 
-  // Handle edge cases
-  if (timeToExpiry <= 0 || impliedVolatility <= 0) {
-    return { delta: 0, gamma: 0, theta: 0, vega: 0 };
-  }
+const RISK_FREE_RATE = 0.04; // Approximate current rate
 
+function blackScholes({ type, stockPrice, strike, timeToExpiry }: OptionTerms, volatility: number): Greeks & { price: number } {
   const sqrtT = Math.sqrt(timeToExpiry);
-  const d1 = (Math.log(stockPrice / strikePrice) + (riskFreeRate + 0.5 * impliedVolatility * impliedVolatility) * timeToExpiry) /
-             (impliedVolatility * sqrtT);
-  const d2 = d1 - impliedVolatility * sqrtT;
-
-  const nd1 = normalCDF(d1);
-  const nd2 = normalCDF(d2);
-  const npd1 = normalPDF(d1);
-
-  // Delta
-  let delta: number;
-  if (optionType === 'call') {
-    delta = nd1;
-  } else {
-    delta = nd1 - 1;
-  }
-
-  // Gamma (same for call and put)
-  const gamma = npd1 / (stockPrice * impliedVolatility * sqrtT);
-
-  // Theta
-  const expRT = Math.exp(-riskFreeRate * timeToExpiry);
-  let theta: number;
-  if (optionType === 'call') {
-    theta = (-stockPrice * npd1 * impliedVolatility / (2 * sqrtT)) -
-            (riskFreeRate * strikePrice * expRT * nd2);
-  } else {
-    theta = (-stockPrice * npd1 * impliedVolatility / (2 * sqrtT)) +
-            (riskFreeRate * strikePrice * expRT * normalCDF(-d2));
-  }
-  theta = theta / 365; // Convert to daily
-
-  // Vega (same for call and put)
-  const vega = stockPrice * sqrtT * npd1 / 100; // Divide by 100 for 1% change
+  const d1 = (Math.log(stockPrice / strike) + (RISK_FREE_RATE + volatility ** 2 / 2) * timeToExpiry) / (volatility * sqrtT);
+  const d2 = d1 - volatility * sqrtT;
+  const sign = type === 'call' ? 1 : -1;
+  const discountedStrike = strike * Math.exp(-RISK_FREE_RATE * timeToExpiry);
+  const strikeOdds = normalCDF(sign * d2);
 
   return {
-    delta: Math.round(delta * 1000) / 1000,
-    gamma: Math.round(gamma * 10000) / 10000,
-    theta: Math.round(theta * 100) / 100,
-    vega: Math.round(vega * 100) / 100,
+    price: sign * (stockPrice * normalCDF(sign * d1) - discountedStrike * strikeOdds),
+    delta: sign * normalCDF(sign * d1),
+    gamma: normalPDF(d1) / (stockPrice * volatility * sqrtT),
+    // Per day
+    theta: (-stockPrice * normalPDF(d1) * volatility / (2 * sqrtT) - sign * RISK_FREE_RATE * discountedStrike * strikeOdds) / 365,
+    // Per point of volatility
+    vega: stockPrice * sqrtT * normalPDF(d1) / 100,
   };
+}
+
+const LOWEST_VOLATILITY = 0.01;
+const HIGHEST_VOLATILITY = 5;
+
+/**
+ * The volatility that explains an option's price, or null when none does.
+ * Yahoo's own figure counts whole days, which makes it several times too low close to expiry.
+ */
+export function impliedVolatility(terms: OptionTerms, price: number): number | null {
+  if (terms.timeToExpiry <= 0) return null;
+
+  let low = LOWEST_VOLATILITY;
+  let high = HIGHEST_VOLATILITY;
+  if (price <= blackScholes(terms, low).price || price >= blackScholes(terms, high).price) return null;
+
+  while (high - low > 0.0001) {
+    const middle = (low + high) / 2;
+    if (blackScholes(terms, middle).price < price) low = middle;
+    else high = middle;
+  }
+  return high;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Dates
+// ═══════════════════════════════════════════════════════════════════════════
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const toDay = (date: Date): string => date.toISOString().slice(0, 10);
+
+/** Years from now until options stop trading at 4 PM in New York on a day such as "2026-12-22" */
+export function yearsToExpiry(day: string, now = new Date()): number {
+  const fourPmUtc = new Date(`${day}T16:00:00Z`);
+  const hourInNewYork = Number(
+    fourPmUtc.toLocaleString('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' })
+  );
+  const close = fourPmUtc.getTime() + (16 - hourInNewYork) * 60 * 60 * 1000;
+  return (close - now.getTime()) / (365 * DAY_MS);
+}
+
+function daysToExpiry(day: string): number {
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  return (Date.parse(day) - Date.parse(today)) / DAY_MS;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Options Chain Fetching
 // ═══════════════════════════════════════════════════════════════════════════
 
-export async function getOptionsExpirations(symbol: string): Promise<string[]> {
+const fetchOptions = (symbol: string, date?: string) =>
+  yahooFinance.options(symbol, date ? { date: new Date(date) } : undefined);
+
+type YahooExpiry = Awaited<ReturnType<typeof fetchOptions>>['options'][number];
+type YahooContract = YahooExpiry['calls'][number];
+
+function toContract(contract: YahooContract, type: 'call' | 'put', expiry: string, stockPrice: number): OptionsContract {
+  const ask = contract.ask || null;
+  const bid = ask === null ? null : contract.bid ?? 0;
+  const terms = { type, stockPrice, strike: contract.strike, timeToExpiry: yearsToExpiry(expiry) };
+  const volatility = ask === null || bid === null ? null : impliedVolatility(terms, (bid + ask) / 2);
+
+  return {
+    contractSymbol: contract.contractSymbol,
+    strike: contract.strike,
+    expiry,
+    type,
+    bid,
+    ask,
+    volume: contract.volume ?? 0,
+    openInterest: contract.openInterest ?? 0,
+    inTheMoney: contract.inTheMoney,
+    impliedVolatility: volatility,
+    greeks: volatility === null ? null : blackScholes(terms, volatility),
+  };
+}
+
+function toExpiry(data: YahooExpiry, stockPrice: number): OptionsExpiry {
+  const date = toDay(data.expirationDate);
+  return {
+    date,
+    daysToExpiry: daysToExpiry(date),
+    calls: data.calls.map(contract => toContract(contract, 'call', date, stockPrice)),
+    puts: data.puts.map(contract => toContract(contract, 'put', date, stockPrice)),
+  };
+}
+
+/** Null when the symbol is unknown or has no options at all */
+export async function getOptionsChain(symbol: string, date?: string): Promise<OptionsChain | null> {
   try {
-    const data = await yahooFinance.options(symbol);
-    return data.expirationDates?.map(d => d.toISOString().split('T')[0]) ?? [];
-  } catch {
-    return [];
+    const nearest = await fetchOptions(symbol);
+    const underlyingPrice = nearest.quote.regularMarketPrice;
+    if (!underlyingPrice || nearest.options.length === 0) return null;
+
+    const expirations = nearest.expirationDates.map(toDay);
+    const chain = { symbol: symbol.toUpperCase(), underlyingPrice, expirations };
+    if (date && !expirations.includes(date)) return { ...chain, expiry: null };
+
+    const { options } = date ? await fetchOptions(symbol, date) : nearest;
+    return { ...chain, expiry: toExpiry(options[0], underlyingPrice) };
+  } catch (error) {
+    return nullIfUnknownSymbol(error);
   }
 }
 
-export async function getOptionsChain(symbol: string, expiry?: string): Promise<OptionsChain | null> {
-  try {
-    // First get the quote for underlying price
-    const quote = await yahooFinance.quote(symbol);
-    const underlyingPrice = quote.regularMarketPrice ?? 0;
-
-    // Get options data
-    const optionsData = await yahooFinance.options(symbol, expiry ? { date: new Date(expiry) } : undefined);
-
-    if (!optionsData.options || optionsData.options.length === 0) {
-      return null;
-    }
-
-    const expirations = optionsData.expirationDates?.map(d => d.toISOString().split('T')[0]) ?? [];
-    const chains: Record<string, OptionsExpiry> = {};
-
-    const riskFreeRate = 0.05; // Approximate current rate
-    const now = new Date();
-
-    for (const chain of optionsData.options) {
-      const expiryDate = chain.expirationDate?.toISOString().split('T')[0] ?? '';
-      const expiryDateObj = new Date(expiryDate);
-      const daysToExpiry = Math.max(0, Math.ceil((expiryDateObj.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
-      const timeToExpiry = daysToExpiry / 365;
-
-      const calls: OptionsContract[] = (chain.calls ?? []).map(c => {
-        const iv = c.impliedVolatility ?? 0;
-        const greeks = calculateGreeks({
-          stockPrice: underlyingPrice,
-          strikePrice: c.strike ?? 0,
-          timeToExpiry,
-          riskFreeRate,
-          impliedVolatility: iv,
-          optionType: 'call',
-        });
-
-        return {
-          contractSymbol: c.contractSymbol ?? '',
-          strike: c.strike ?? 0,
-          expiry: expiryDate,
-          type: 'call' as const,
-          bid: c.bid ?? 0,
-          ask: c.ask ?? 0,
-          last: c.lastPrice ?? 0,
-          change: c.change ?? 0,
-          changePercent: c.percentChange ?? 0,
-          volume: c.volume ?? 0,
-          openInterest: c.openInterest ?? 0,
-          impliedVolatility: iv,
-          inTheMoney: c.inTheMoney ?? false,
-          ...greeks,
-        };
-      });
-
-      const puts: OptionsContract[] = (chain.puts ?? []).map(p => {
-        const iv = p.impliedVolatility ?? 0;
-        const greeks = calculateGreeks({
-          stockPrice: underlyingPrice,
-          strikePrice: p.strike ?? 0,
-          timeToExpiry,
-          riskFreeRate,
-          impliedVolatility: iv,
-          optionType: 'put',
-        });
-
-        return {
-          contractSymbol: p.contractSymbol ?? '',
-          strike: p.strike ?? 0,
-          expiry: expiryDate,
-          type: 'put' as const,
-          bid: p.bid ?? 0,
-          ask: p.ask ?? 0,
-          last: p.lastPrice ?? 0,
-          change: p.change ?? 0,
-          changePercent: p.percentChange ?? 0,
-          volume: p.volume ?? 0,
-          openInterest: p.openInterest ?? 0,
-          impliedVolatility: iv,
-          inTheMoney: p.inTheMoney ?? false,
-          ...greeks,
-        };
-      });
-
-      chains[expiryDate] = {
-        date: expiryDate,
-        daysToExpiry,
-        calls,
-        puts,
-      };
-    }
-
-    return {
-      symbol: symbol.toUpperCase(),
-      underlyingPrice,
-      expirations,
-      chains,
-    };
-  } catch {
-    return null;
-  }
+/** The contracts closest to the stock price, in strike order */
+export function nearPrice(contracts: OptionsContract[], stockPrice: number, count: number): OptionsContract[] {
+  return [...contracts]
+    .sort((a, b) => Math.abs(a.strike - stockPrice) - Math.abs(b.strike - stockPrice))
+    .slice(0, count)
+    .sort((a, b) => a.strike - b.strike);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Options Overview
 // ═══════════════════════════════════════════════════════════════════════════
 
+const STRIKES_FOR_VOLATILITY = 3;
+
+const totalVolume = (contracts: OptionsContract[]): number =>
+  contracts.reduce((total, contract) => total + contract.volume, 0);
+
+/**
+ * Strikes far from the price have a much higher volatility, which would swamp the average.
+ * Contracts in the money trade less, so their quotes say less about it.
+ */
+function averageVolatility({ calls, puts }: OptionsExpiry, stockPrice: number): number | null {
+  const volatilities = [calls, puts]
+    .map(contracts => contracts.filter(contract => !contract.inTheMoney))
+    .flatMap(contracts => nearPrice(contracts, stockPrice, STRIKES_FOR_VOLATILITY))
+    .flatMap(contract => contract.impliedVolatility ?? []);
+  if (volatilities.length === 0) return null;
+  return volatilities.reduce((total, volatility) => total + volatility, 0) / volatilities.length * 100;
+}
+
 export async function getOptionsOverview(symbol: string): Promise<OptionsOverview | null> {
   const chain = await getOptionsChain(symbol);
+  if (!chain?.expiry) return null;
 
-  if (!chain) {
-    return null;
-  }
+  const { expiry, underlyingPrice } = chain;
+  const totalCallVolume = totalVolume(expiry.calls);
+  const totalPutVolume = totalVolume(expiry.puts);
 
-  let totalCallVolume = 0;
-  let totalPutVolume = 0;
-  let totalIV = 0;
-  let ivCount = 0;
-  const unusualActivity: UnusualActivity[] = [];
-
-  const expiryDates = Object.keys(chain.chains).sort();
-  const nearestExpiry = expiryDates[0] ?? '';
-
-  for (const expiry of expiryDates) {
-    const exp = chain.chains[expiry];
-
-    for (const call of exp.calls) {
-      totalCallVolume += call.volume;
-      if (call.impliedVolatility > 0) {
-        totalIV += call.impliedVolatility;
-        ivCount++;
-      }
-
-      // Check for unusual activity
-      if (call.volume > 0 && call.openInterest > 0) {
-        const voiRatio = call.volume / call.openInterest;
-        if (voiRatio > 2 && call.volume > 1000) {
-          unusualActivity.push({
-            contractSymbol: call.contractSymbol,
-            type: 'call',
-            strike: call.strike,
-            expiry: call.expiry,
-            volume: call.volume,
-            openInterest: call.openInterest,
-            volumeOIRatio: voiRatio,
-            reason: `High V/OI ratio (${voiRatio.toFixed(1)}x) with ${call.volume.toLocaleString()} volume`,
-          });
-        }
-      }
-    }
-
-    for (const put of exp.puts) {
-      totalPutVolume += put.volume;
-      if (put.impliedVolatility > 0) {
-        totalIV += put.impliedVolatility;
-        ivCount++;
-      }
-
-      // Check for unusual activity
-      if (put.volume > 0 && put.openInterest > 0) {
-        const voiRatio = put.volume / put.openInterest;
-        if (voiRatio > 2 && put.volume > 1000) {
-          unusualActivity.push({
-            contractSymbol: put.contractSymbol,
-            type: 'put',
-            strike: put.strike,
-            expiry: put.expiry,
-            volume: put.volume,
-            openInterest: put.openInterest,
-            volumeOIRatio: voiRatio,
-            reason: `High V/OI ratio (${voiRatio.toFixed(1)}x) with ${put.volume.toLocaleString()} volume`,
-          });
-        }
-      }
-    }
-  }
-
-  // Sort unusual activity by volume
-  unusualActivity.sort((a, b) => b.volume - a.volume);
-
-  const putCallRatio = totalCallVolume > 0 ? totalPutVolume / totalCallVolume : 0;
-  const avgIV = ivCount > 0 ? totalIV / ivCount : 0;
+  const unusualActivity = [...expiry.calls, ...expiry.puts]
+    .filter(({ volume, openInterest }) => volume > 1000 && openInterest > 0 && volume / openInterest > 2)
+    .sort((a, b) => b.volume - a.volume)
+    .slice(0, 5)
+    .map(({ contractSymbol, type, strike, volume, openInterest }) => ({
+      contractSymbol, type, strike, expiry: expiry.date, volume, openInterest, volumeOIRatio: volume / openInterest,
+    }));
 
   return {
-    symbol: symbol.toUpperCase(),
-    underlyingPrice: chain.underlyingPrice,
+    symbol: chain.symbol,
+    underlyingPrice,
+    nearestExpiry: expiry.date,
     totalCallVolume,
     totalPutVolume,
-    putCallRatio: Math.round(putCallRatio * 100) / 100,
-    avgImpliedVolatility: Math.round(avgIV * 10000) / 100, // Convert to percentage
-    nearestExpiry,
-    nextEarnings: null, // Could be enhanced with earnings calendar
-    unusualActivity: unusualActivity.slice(0, 5),
+    putCallRatio: totalCallVolume > 0 ? totalPutVolume / totalCallVolume : null,
+    avgImpliedVolatility: averageVolatility(expiry, underlyingPrice),
+    unusualActivity,
   };
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Helper Functions
-// ═══════════════════════════════════════════════════════════════════════════
-
-export function filterNearMoney(
-  contracts: OptionsContract[],
-  underlyingPrice: number,
-  range = 0.1
-): OptionsContract[] {
-  const minStrike = underlyingPrice * (1 - range);
-  const maxStrike = underlyingPrice * (1 + range);
-
-  return contracts.filter(c => c.strike >= minStrike && c.strike <= maxStrike);
-}
-
-export function getStrikeRange(
-  chain: OptionsExpiry,
-  underlyingPrice: number,
-  numStrikes = 5
-): { calls: OptionsContract[]; puts: OptionsContract[] } {
-  // Sort by distance from current price
-  const sortByDistance = (a: OptionsContract, b: OptionsContract) =>
-    Math.abs(a.strike - underlyingPrice) - Math.abs(b.strike - underlyingPrice);
-
-  const nearCalls = [...chain.calls].sort(sortByDistance).slice(0, numStrikes);
-  const nearPuts = [...chain.puts].sort(sortByDistance).slice(0, numStrikes);
-
-  // Re-sort by strike for display
-  nearCalls.sort((a, b) => a.strike - b.strike);
-  nearPuts.sort((a, b) => a.strike - b.strike);
-
-  return { calls: nearCalls, puts: nearPuts };
 }

@@ -3,42 +3,13 @@
  * Fetches income statement, balance sheet, and cash flow data
  */
 
-import YahooFinance from 'yahoo-finance2';
+import { getCached, nullIfUnknownSymbol, setCache } from './market/client.js';
+import { getQuoteSummary } from './market/quoteSummary.js';
+import { getFreeCashFlow, getNumber, getStatements } from './market/statements.js';
+import { majorCurrency } from '../utils/format.js';
 import { CACHE_TTL } from '../constants/index.js';
 
-// Initialize Yahoo Finance client
-const yahooFinance = new YahooFinance({
-  suppressNotices: ['yahooSurvey'],
-  versionCheck: false,
-  validation: {
-    logErrors: false,
-    logOptionsErrors: false,
-  },
-});
-
-// Query options to handle Yahoo's sometimes inconsistent data
-const QUERY_OPTIONS = {
-  validateResult: false as const,
-};
-
 export type FinancialsPeriod = 'annual' | 'quarterly';
-
-// Simple in-memory cache
-const cache = new Map<string, { data: unknown; expires: number }>();
-
-function getCached<T>(key: string): T | null {
-  const entry = cache.get(key);
-  if (!entry) return null;
-  if (Date.now() > entry.expires) {
-    cache.delete(key);
-    return null;
-  }
-  return entry.data as T;
-}
-
-function setCache(key: string, data: unknown, ttlMs: number) {
-  cache.set(key, { data, expires: Date.now() + ttlMs });
-}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Types
@@ -111,6 +82,7 @@ export interface CashFlowRow {
 export interface FinancialStatements {
   symbol: string;
   name: string;
+  /** Currency of the statements, which can differ from the price's */
   currency: string;
   fiscalYearEnd: string;
   period: FinancialsPeriod;
@@ -124,12 +96,6 @@ export interface FinancialStatements {
 // Main Function
 // ═══════════════════════════════════════════════════════════════════════════
 
-// Type helper for accessing dynamic properties
-function getNum(obj: Record<string, unknown>, key: string): number | null {
-  const val = obj[key];
-  return typeof val === 'number' ? val : null;
-}
-
 export async function getFinancialStatements(
   symbol: string,
   period: FinancialsPeriod = 'annual'
@@ -139,165 +105,116 @@ export async function getFinancialStatements(
   if (cached) return cached;
 
   try {
-    // Fetch time series data - may fail validation for quarterly
-    let timeSeriesResult: Awaited<ReturnType<typeof yahooFinance.fundamentalsTimeSeries>> = [];
     let actualPeriod = period;
-    try {
-      timeSeriesResult = await yahooFinance.fundamentalsTimeSeries(symbol.toUpperCase(), {
-        period1: new Date(Date.now() - 5 * 365 * 24 * 60 * 60 * 1000),
-        type: period,
-        module: 'all',
-      }, QUERY_OPTIONS);
-    } catch {
-      // Quarterly data may fail - fall back to annual
-      if (period === 'quarterly') {
-        actualPeriod = 'annual';
-        try {
-          timeSeriesResult = await yahooFinance.fundamentalsTimeSeries(symbol.toUpperCase(), {
-            period1: new Date(Date.now() - 5 * 365 * 24 * 60 * 60 * 1000),
-            type: 'annual',
-            module: 'all',
-          }, QUERY_OPTIONS);
-        } catch {
-          // Continue with empty
-        }
-      }
+    let rows = await getStatements(symbol.toUpperCase(), period, 5).catch(() => []);
+    // Some companies have no quarterly statements: show the yearly ones instead
+    if (rows.length === 0 && period === 'quarterly') {
+      actualPeriod = 'annual';
+      rows = await getStatements(symbol.toUpperCase(), 'annual', 5).catch(() => []);
     }
 
     // Get basic info from quoteSummary
-    const summaryResult = await yahooFinance.quoteSummary(symbol.toUpperCase(), {
-      modules: ['price', 'assetProfile'],
-    });
+    const summaryResult = await getQuoteSummary(symbol.toUpperCase(), ['price', 'financialData', 'defaultKeyStatistics']);
 
     const price = summaryResult.price;
-    const profile = summaryResult.assetProfile;
 
     if (!price) return null;
 
-    // Group time series results by date
-    const dataByDate = new Map<string, Record<string, unknown>>();
-    for (const item of timeSeriesResult) {
-      // item.date can be a Date object or Unix timestamp (number)
-      const dateObj = item.date instanceof Date ? item.date : new Date((item.date as number) * 1000);
-      const dateKey = dateObj.toISOString().split('T')[0];
-      const existing = dataByDate.get(dateKey) || { date: dateObj } as Record<string, unknown>;
-      // Merge all fields from this item into the date entry
-      const itemData = item as unknown as Record<string, unknown>;
-      for (const [key, value] of Object.entries(itemData)) {
-        if (key !== 'date' && value !== null && value !== undefined) {
-          existing[key] = value;
-        }
-      }
-      dataByDate.set(dateKey, existing);
-    }
-
-    // Convert to sorted array (most recent first)
-    const sortedData = Array.from(dataByDate.values())
-      .sort((a, b) => new Date(b.date as Date).getTime() - new Date(a.date as Date).getTime());
-
-    // Parse income statements from fundamentalsTimeSeries data
-    const incomeStatements: IncomeStatementRow[] = sortedData.map(s => {
-      const grossProfit = getNum(s, 'grossProfit');
-      const operatingIncome = getNum(s, 'operatingIncome');
+    // Parse income statements
+    const incomeStatements: IncomeStatementRow[] = rows.map(row => {
+      const grossProfit = getNumber(row, 'grossProfit');
+      const operatingIncome = getNumber(row, 'operatingIncome');
       const operatingExpenses = (grossProfit !== null && operatingIncome !== null)
         ? grossProfit - operatingIncome
         : null;
 
       return {
-        endDate: new Date(s.date as Date),
-        totalRevenue: getNum(s, 'totalRevenue'),
-        costOfRevenue: getNum(s, 'costOfRevenue'),
+        endDate: row.endDate,
+        totalRevenue: getNumber(row, 'totalRevenue', 'operatingRevenue'),
+        costOfRevenue: getNumber(row, 'costOfRevenue'),
         grossProfit,
         operatingExpenses,
         operatingIncome,
-        interestExpense: getNum(s, 'interestExpense'),
-        incomeBeforeTax: getNum(s, 'pretaxIncome'),
-        incomeTaxExpense: getNum(s, 'taxProvision'),
-        netIncome: getNum(s, 'netIncome'),
-        ebitda: getNum(s, 'EBITDA') ?? getNum(s, 'normalizedEBITDA'),
-        basicEPS: getNum(s, 'basicEPS'),
-        dilutedEPS: getNum(s, 'dilutedEPS'),
+        interestExpense: getNumber(row, 'interestExpense'),
+        incomeBeforeTax: getNumber(row, 'pretaxIncome'),
+        incomeTaxExpense: getNumber(row, 'taxProvision'),
+        netIncome: getNumber(row, 'netIncome'),
+        ebitda: getNumber(row, 'EBITDA', 'normalizedEBITDA'),
+        basicEPS: getNumber(row, 'basicEPS'),
+        dilutedEPS: getNumber(row, 'dilutedEPS'),
       };
     });
 
-    // Parse balance sheets from fundamentalsTimeSeries data
-    const balanceSheets: BalanceSheetRow[] = sortedData.map(s => {
-      const totalAssets = getNum(s, 'totalAssets');
-      const totalCurrentAssets = getNum(s, 'currentAssets');
-      const totalLiab = getNum(s, 'totalLiabilitiesNetMinorityInterest') ?? getNum(s, 'totalLiabilities');
-      const totalCurrentLiabilities = getNum(s, 'currentLiabilities');
+    // Parse balance sheets
+    const balanceSheets: BalanceSheetRow[] = rows.map(row => {
+      const totalAssets = getNumber(row, 'totalAssets');
+      const totalCurrentAssets = getNumber(row, 'currentAssets');
+      const totalLiab = getNumber(row, 'totalLiabilitiesNetMinorityInterest', 'totalLiabilities');
+      const totalCurrentLiabilities = getNumber(row, 'currentLiabilities');
 
       return {
-        endDate: new Date(s.date as Date),
+        endDate: row.endDate,
         // Assets
         totalAssets,
         totalCurrentAssets,
-        cash: getNum(s, 'cashAndCashEquivalents') ?? getNum(s, 'cashCashEquivalentsAndShortTermInvestments'),
-        shortTermInvestments: getNum(s, 'otherShortTermInvestments'),
-        netReceivables: getNum(s, 'receivables') ?? getNum(s, 'accountsReceivable'),
-        inventory: getNum(s, 'inventory'),
+        cash: getNumber(row, 'cashAndCashEquivalents', 'cashCashEquivalentsAndShortTermInvestments'),
+        shortTermInvestments: getNumber(row, 'otherShortTermInvestments'),
+        netReceivables: getNumber(row, 'receivables', 'accountsReceivable'),
+        inventory: getNumber(row, 'inventory'),
         totalNonCurrentAssets: (totalAssets !== null && totalCurrentAssets !== null)
           ? totalAssets - totalCurrentAssets
           : null,
-        propertyPlantEquipment: getNum(s, 'netPpe') ?? getNum(s, 'grossPpe'),
-        goodwill: getNum(s, 'goodwill'),
-        intangibleAssets: getNum(s, 'goodwillAndOtherIntangibleAssets'),
+        propertyPlantEquipment: getNumber(row, 'netPPE', 'grossPPE'),
+        goodwill: getNumber(row, 'goodwill'),
+        intangibleAssets: getNumber(row, 'goodwillAndOtherIntangibleAssets'),
         // Liabilities
         totalLiabilities: totalLiab,
         totalCurrentLiabilities,
-        accountsPayable: getNum(s, 'accountsPayable') ?? getNum(s, 'payables'),
-        shortTermDebt: getNum(s, 'currentDebt') ?? getNum(s, 'currentDebtAndCapitalLeaseObligation'),
+        accountsPayable: getNumber(row, 'accountsPayable', 'payables'),
+        shortTermDebt: getNumber(row, 'currentDebt', 'currentDebtAndCapitalLeaseObligation'),
         totalNonCurrentLiabilities: (totalLiab !== null && totalCurrentLiabilities !== null)
           ? totalLiab - totalCurrentLiabilities
           : null,
-        longTermDebt: getNum(s, 'longTermDebt') ?? getNum(s, 'longTermDebtAndCapitalLeaseObligation'),
+        longTermDebt: getNumber(row, 'longTermDebt', 'longTermDebtAndCapitalLeaseObligation'),
         // Equity
-        totalStockholderEquity: getNum(s, 'stockholdersEquity') ?? getNum(s, 'totalEquityGrossMinorityInterest'),
-        commonStock: getNum(s, 'commonStock') ?? getNum(s, 'commonStockEquity'),
-        retainedEarnings: getNum(s, 'retainedEarnings'),
-        treasuryStock: getNum(s, 'treasuryStock'),
+        totalStockholderEquity: getNumber(row, 'stockholdersEquity', 'totalEquityGrossMinorityInterest'),
+        commonStock: getNumber(row, 'commonStock'),
+        retainedEarnings: getNumber(row, 'retainedEarnings'),
+        treasuryStock: getNumber(row, 'treasuryStock'),
       };
     });
 
-    // Parse cash flow statements from fundamentalsTimeSeries data
-    const cashFlows: CashFlowRow[] = sortedData.map(s => {
-      const opCashFlow = getNum(s, 'operatingCashFlow');
-      const capex = getNum(s, 'capitalExpenditure');
-      const fcf = getNum(s, 'freeCashFlow') ?? (
-        (opCashFlow !== null && capex !== null) ? opCashFlow + capex : null
-      );
+    // Parse cash flow statements
+    const cashFlows: CashFlowRow[] = rows.map(row => ({
+      endDate: row.endDate,
+      // Operating
+      operatingCashFlow: getNumber(row, 'operatingCashFlow'),
+      netIncome: getNumber(row, 'netIncome', 'netIncomeFromContinuingOperations'),
+      depreciation: getNumber(row, 'depreciationAndAmortization'),
+      changeInWorkingCapital: getNumber(row, 'changeInWorkingCapital'),
+      // Investing
+      investingCashFlow: getNumber(row, 'investingCashFlow'),
+      capitalExpenditures: getNumber(row, 'capitalExpenditure'),
+      acquisitions: getNumber(row, 'netBusinessPurchaseAndSale'),
+      // Financing
+      financingCashFlow: getNumber(row, 'financingCashFlow'),
+      dividendsPaid: getNumber(row, 'cashDividendsPaid', 'commonStockDividendPaid'),
+      stockRepurchased: getNumber(row, 'repurchaseOfCapitalStock'),
+      debtRepayment: getNumber(row, 'repaymentOfDebt'),
+      // Summary
+      freeCashFlow: getFreeCashFlow(row),
+      netChangeInCash: getNumber(row, 'changesInCash'),
+    }));
 
-      return {
-        endDate: new Date(s.date as Date),
-        // Operating
-        operatingCashFlow: opCashFlow,
-        netIncome: getNum(s, 'netIncome') ?? getNum(s, 'netIncomeFromContinuingOperations'),
-        depreciation: getNum(s, 'depreciationAndAmortization'),
-        changeInWorkingCapital: getNum(s, 'changeInWorkingCapital'),
-        // Investing
-        investingCashFlow: getNum(s, 'investingCashFlow'),
-        capitalExpenditures: capex,
-        acquisitions: getNum(s, 'netBusinessPurchaseAndSale'),
-        // Financing
-        financingCashFlow: getNum(s, 'financingCashFlow'),
-        dividendsPaid: getNum(s, 'cashDividendsPaid') ?? getNum(s, 'commonStockDividendPaid'),
-        stockRepurchased: getNum(s, 'repurchaseOfCapitalStock'),
-        debtRepayment: getNum(s, 'repaymentOfDebt'),
-        // Summary
-        freeCashFlow: fcf,
-        netChangeInCash: getNum(s, 'changesInCash') ?? getNum(s, 'endCashPosition'),
-      };
-    });
-
-    // fiscalYearEnd can be an object when empty, so check type
-    const fiscalYearEnd = typeof profile?.fiscalYearEnd === 'string'
-      ? profile.fiscalYearEnd
+    const lastFiscalYearEnd = summaryResult.defaultKeyStatistics?.lastFiscalYearEnd;
+    const fiscalYearEnd = lastFiscalYearEnd
+      ? new Date(lastFiscalYearEnd).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' })
       : 'December';
 
     const statements: FinancialStatements = {
       symbol: price.symbol ?? symbol.toUpperCase(),
-      name: price.shortName ?? price.longName ?? symbol,
-      currency: price.currency ?? 'USD',
+      name: price.longName ?? price.shortName ?? symbol,
+      currency: summaryResult.financialData?.financialCurrency ?? majorCurrency(price.currency ?? 'USD'),
       fiscalYearEnd,
       period: actualPeriod,
       incomeStatements,
@@ -308,7 +225,7 @@ export async function getFinancialStatements(
 
     setCache(cacheKey, statements, CACHE_TTL.quote * 4); // Cache longer for statements
     return statements;
-  } catch {
-    return null;
+  } catch (error) {
+    return nullIfUnknownSymbol(error);
   }
 }

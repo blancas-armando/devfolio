@@ -5,6 +5,7 @@
  * API Docs: https://www.sec.gov/search-filings/edgar-application-programming-interfaces
  */
 
+import { htmlToText } from '../utils/html.js';
 import { complete } from '../ai/client.js';
 import { extractJson } from '../ai/json.js';
 import { buildFilingSummaryPrompt } from '../ai/promptLibrary.js';
@@ -25,6 +26,8 @@ export interface SECFiling {
   primaryDocument: string;
   fileUrl: string;
   size: number;
+  /** What an 8-K is about, as numbers in FORM_8K_ITEMS */
+  items?: string[];
 }
 
 export interface CompanyInfo {
@@ -44,7 +47,20 @@ export interface FilingSection {
 // SEC requires a User-Agent header
 const SEC_USER_AGENT = 'DevFolio/1.0 (contact@devfolio.app)';
 const SEC_BASE_URL = 'https://data.sec.gov';
-const EFTS_BASE_URL = 'https://efts.sec.gov/LATEST/search-index';
+
+export const SEC_OUTAGE = "SEC filings aren't available right now. Check your connection and try again in a minute.";
+
+/** Fails when the SEC can't be reached, so an outage never looks like a company without filings */
+async function fetchFromSEC<T>(url: string): Promise<T> {
+  try {
+    const response = await fetch(url, { headers: { 'User-Agent': SEC_USER_AGENT } });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return await response.json() as T;
+  } catch (error) {
+    log('fetchFromSEC').error(`Failed to fetch ${url}`, error);
+    throw new Error(SEC_OUTAGE);
+  }
+}
 
 // Cache for CIK lookups
 const cikCache = new Map<string, string>();
@@ -53,6 +69,7 @@ const cikCache = new Map<string, string>();
 // CIK Lookup (Ticker to CIK mapping)
 // ═══════════════════════════════════════════════════════════════════════════
 
+/** Null when the SEC doesn't know the symbol, as for companies listed only abroad */
 export async function getCIK(ticker: string): Promise<string | null> {
   const upperTicker = ticker.toUpperCase();
 
@@ -61,30 +78,15 @@ export async function getCIK(ticker: string): Promise<string | null> {
     return cikCache.get(upperTicker)!;
   }
 
-  try {
-    // Use SEC's company tickers JSON
-    const response = await fetch('https://www.sec.gov/files/company_tickers.json', {
-      headers: { 'User-Agent': SEC_USER_AGENT },
-    });
+  const companies = await fetchFromSEC<Record<string, { cik_str: number; ticker: string }>>(
+    'https://www.sec.gov/files/company_tickers.json'
+  );
+  const company = Object.values(companies).find(({ ticker }) => ticker === upperTicker);
+  if (!company) return null;
 
-    if (!response.ok) return null;
-
-    const data = await response.json() as Record<string, { cik_str: number; ticker: string; title: string }>;
-
-    // Find the ticker
-    for (const entry of Object.values(data)) {
-      if (entry.ticker === upperTicker) {
-        const cik = String(entry.cik_str).padStart(10, '0');
-        cikCache.set(upperTicker, cik);
-        return cik;
-      }
-    }
-
-    return null;
-  } catch (error) {
-    log('getCIK', upperTicker).error('Failed to fetch CIK', error);
-    return null;
-  }
+  const cik = String(company.cik_str).padStart(10, '0');
+  cikCache.set(upperTicker, cik);
+  return cik;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -95,99 +97,78 @@ export async function getCompanyInfo(ticker: string): Promise<CompanyInfo | null
   const cik = await getCIK(ticker);
   if (!cik) return null;
 
-  try {
-    const response = await fetch(`${SEC_BASE_URL}/submissions/CIK${cik}.json`, {
-      headers: { 'User-Agent': SEC_USER_AGENT },
-    });
+  const data = await fetchFromSEC<{
+    cik: string;
+    name: string;
+    sicDescription?: string;
+    fiscalYearEnd?: string;
+    stateOfIncorporation?: string;
+  }>(`${SEC_BASE_URL}/submissions/CIK${cik}.json`);
 
-    if (!response.ok) return null;
-
-    const data = await response.json() as {
-      cik: string;
-      name: string;
-      tickers: string[];
-      sicDescription: string;
-      fiscalYearEnd: string;
-      stateOfIncorporation: string;
-    };
-
-    return {
-      cik: data.cik,
-      name: data.name,
-      ticker: ticker.toUpperCase(),
-      sicDescription: data.sicDescription ?? 'N/A',
-      fiscalYearEnd: data.fiscalYearEnd ?? 'N/A',
-      stateOfIncorporation: data.stateOfIncorporation ?? 'N/A',
-    };
-  } catch (error) {
-    log('getCompanyInfo', ticker).error('Failed to fetch company info', error);
-    return null;
-  }
+  return {
+    cik: data.cik,
+    name: data.name,
+    ticker: ticker.toUpperCase(),
+    sicDescription: data.sicDescription ?? 'N/A',
+    fiscalYearEnd: data.fiscalYearEnd ?? 'N/A',
+    stateOfIncorporation: data.stateOfIncorporation ?? 'N/A',
+  };
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Recent Filings
 // ═══════════════════════════════════════════════════════════════════════════
 
+/** Yearly, quarterly and event reports; foreign companies file 20-F and 6-K instead */
+const REPORT_FORMS = ['10-K', '10-Q', '8-K', '20-F', '6-K'];
+
 export async function getRecentFilings(
   ticker: string,
-  formTypes: string[] = ['10-K', '10-Q', '8-K'],
+  formTypes: string[] = REPORT_FORMS,
   limit: number = 10
 ): Promise<SECFiling[]> {
   const cik = await getCIK(ticker);
   if (!cik) return [];
 
-  try {
-    const response = await fetch(`${SEC_BASE_URL}/submissions/CIK${cik}.json`, {
-      headers: { 'User-Agent': SEC_USER_AGENT },
-    });
-
-    if (!response.ok) return [];
-
-    const data = await response.json() as {
-      cik: string;
-      filings: {
-        recent: {
-          accessionNumber: string[];
-          filingDate: string[];
-          reportDate: string[];
-          form: string[];
-          primaryDocument: string[];
-          primaryDocDescription: string[];
-          size: number[];
-        };
+  const data = await fetchFromSEC<{
+    filings: {
+      recent: {
+        accessionNumber: string[];
+        filingDate: string[];
+        reportDate: string[];
+        form: string[];
+        items: string[];
+        primaryDocument: string[];
+        primaryDocDescription: string[];
+        size: number[];
       };
     };
+  }>(`${SEC_BASE_URL}/submissions/CIK${cik}.json`);
 
-    const recent = data.filings.recent;
-    const filings: SECFiling[] = [];
+  const recent = data.filings.recent;
+  const filings: SECFiling[] = [];
 
-    for (let i = 0; i < recent.accessionNumber.length && filings.length < limit; i++) {
-      const form = recent.form[i];
+  for (let i = 0; i < recent.accessionNumber.length && filings.length < limit; i++) {
+    const form = recent.form[i];
+    if (!formTypes.includes(form)) continue;
 
-      // Filter by form type
-      if (!formTypes.includes(form)) continue;
+    const accessionNumber = recent.accessionNumber[i];
+    const folder = `${cik.replace(/^0+/, '')}/${accessionNumber.replace(/-/g, '')}`;
 
-      const accessionNumber = recent.accessionNumber[i].replace(/-/g, '');
-      const accessionFormatted = recent.accessionNumber[i];
-
-      filings.push({
-        accessionNumber: accessionFormatted,
-        filingDate: recent.filingDate[i],
-        reportDate: recent.reportDate[i] || recent.filingDate[i],
-        form,
-        description: recent.primaryDocDescription[i] || form,
-        primaryDocument: recent.primaryDocument[i],
-        fileUrl: `https://www.sec.gov/Archives/edgar/data/${cik.replace(/^0+/, '')}/${accessionNumber}/${recent.primaryDocument[i]}`,
-        size: recent.size[i],
-      });
-    }
-
-    return filings;
-  } catch (error) {
-    log('getRecentFilings', ticker).error('Failed to fetch recent filings', error);
-    return [];
+    filings.push({
+      accessionNumber,
+      filingDate: recent.filingDate[i],
+      reportDate: recent.reportDate[i] || recent.filingDate[i],
+      form,
+      description: recent.primaryDocDescription[i] || form,
+      primaryDocument: recent.primaryDocument[i],
+      fileUrl: `https://www.sec.gov/Archives/edgar/data/${folder}/${recent.primaryDocument[i]}`,
+      size: recent.size[i],
+      items: recent.items[i] ? recent.items[i].split(',') : undefined,
+    });
   }
+
+  return filings;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -210,31 +191,15 @@ export async function getFilingText(filing: SECFiling, maxChars: number = 50000)
       });
       if (!altResponse.ok) return null;
       const text = await altResponse.text();
-      return cleanFilingText(text).substring(0, maxChars);
+      return htmlToText(text).substring(0, maxChars);
     }
 
     const text = await response.text();
-    return cleanFilingText(text).substring(0, maxChars);
+    return htmlToText(text).substring(0, maxChars);
   } catch (error) {
     log('getFilingText').error('Failed to fetch filing text', error, { url: filing.fileUrl });
     return null;
   }
-}
-
-function cleanFilingText(text: string): string {
-  // Remove HTML tags
-  let clean = text.replace(/<[^>]*>/g, ' ');
-
-  // Remove XBRL tags
-  clean = clean.replace(/<[^>]*:[^>]*>/g, ' ');
-
-  // Remove multiple spaces and newlines
-  clean = clean.replace(/\s+/g, ' ');
-
-  // Remove common SEC boilerplate markers
-  clean = clean.replace(/-----BEGIN PRIVACY-ENHANCED MESSAGE-----[\s\S]*?-----END PRIVACY-ENHANCED MESSAGE-----/g, '');
-
-  return clean.trim();
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -251,8 +216,8 @@ const SECTION_PATTERNS: Record<string, RegExp[]> = {
     /RISK\s*FACTORS/i,
   ],
   'MD&A': [
-    /Item\s*7[.\s]*Management['']?s?\s*Discussion/i,
-    /Management['']?s?\s*Discussion\s*and\s*Analysis/i,
+    /Item\s*7[.\s]*Management(?:['’]|&rsquo;)?s?\s*Discussion/i,
+    /Management(?:['’]|&rsquo;)?s?\s*Discussion\s*and\s*Analysis/i,
   ],
   'Financial Condition': [
     /Liquidity\s*and\s*Capital\s*Resources/i,
@@ -315,19 +280,6 @@ export const FORM_8K_ITEMS: Record<string, string> = {
   '9.01': 'Financial Statements/Exhibits',
 };
 
-export function identify8KItems(text: string): string[] {
-  const items: string[] = [];
-
-  for (const [item, description] of Object.entries(FORM_8K_ITEMS)) {
-    const pattern = new RegExp(`Item\\s*${item.replace('.', '\\.')}`, 'i');
-    if (pattern.test(text)) {
-      items.push(`${item}: ${description}`);
-    }
-  }
-
-  return items;
-}
-
 // ═══════════════════════════════════════════════════════════════════════════
 // AI Filing Summary
 // ═══════════════════════════════════════════════════════════════════════════
@@ -376,9 +328,6 @@ export async function generateFilingSummary(
   // Fetch filing text
   const text = await getFilingText(filing, 60000);
   if (!text) return null;
-
-  // Identify 8-K items if applicable
-  const items8K = filing.form === '8-K' ? identify8KItems(text) : [];
 
   // Build filing content (truncated to fit context)
   const filingContent = text.slice(0, 40000);

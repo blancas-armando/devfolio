@@ -18,10 +18,37 @@ import {
 // Yahoo Finance Client
 // ═══════════════════════════════════════════════════════════════════════════
 
+/**
+ * The library prints the request address, session token included, when an answer isn't OK and
+ * doesn't say why. Failing first keeps that off the screen.
+ */
+export const quietFetch: typeof fetch = async (input, init) => {
+  const response = await fetch(input, init);
+  if (response.status < 400) return response;
+
+  const givesReason = /"error"\s*:\s*\{/.test(await response.clone().text());
+  if (givesReason) return response;
+  throw new Error(`Yahoo Finance answered with status ${response.status}`);
+};
+
 export const yahooFinance = new YahooFinance({
+  fetch: quietFetch,
   suppressNotices: ['yahooSurvey'],
   versionCheck: false,
+  // Yahoo often adds fields the library doesn't know yet; its report would fill the user's screen
+  validation: { logErrors: false },
 });
+
+export const MARKET_OUTAGE = "Market data isn't available right now. Check your connection and try again in a minute.";
+
+/**
+ * Handle a failed lookup: null for a symbol that doesn't exist, an error the user can act on for
+ * anything else, so an outage never looks like a wrong symbol
+ */
+export function nullIfUnknownSymbol(error: unknown): null {
+  if (error instanceof Error && /not found|no data found|no fundamentals data/i.test(error.message)) return null;
+  throw new Error(MARKET_OUTAGE);
+}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // In-Memory Cache

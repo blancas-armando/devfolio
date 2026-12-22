@@ -19,6 +19,39 @@ export function formatCurrency(value: number, compact = false): string {
   }).format(value);
 }
 
+// Yahoo prices some markets in hundredths: pence in London, cents in Johannesburg
+const SMALL_UNITS: Record<string, string> = { GBp: 'p', GBX: 'p', ZAc: 'c' };
+
+/**
+ * A price in its own currency: "$1,201.50", "-$0.63", "NT$950.00", or "1,201.00p" for London.
+ * Without digits it has the decimals usual for the currency, none for yen and won.
+ */
+export function formatMoney(value: number, currency = 'USD', digits?: number): string {
+  const unit = SMALL_UNITS[currency];
+  const fractionDigits = unit ? digits ?? 2 : digits;
+  const decimals = { minimumFractionDigits: fractionDigits, maximumFractionDigits: fractionDigits };
+  if (unit) return `${value.toLocaleString('en-US', decimals)}${unit}`;
+  return value.toLocaleString('en-US', { style: 'currency', currency, ...decimals });
+}
+
+/** The currency behind a small unit: company totals are in pounds even when the price is in pence */
+export function majorCurrency(currency: string): string {
+  if (currency === 'GBp' || currency === 'GBX') return 'GBP';
+  return currency === 'ZAc' ? 'ZAR' : currency;
+}
+
+/** A company total such as "$1.20T", "NT$494.48B" or "-£3.10M" */
+export function formatLargeMoney(value: number | null | undefined, currency = 'USD'): string {
+  if (value === null || value === undefined) return 'N/A';
+  const sign = value < 0 ? '-' : '';
+  return `${sign}${currencySymbol(majorCurrency(currency))}${formatLargeNumber(Math.abs(value))}`;
+}
+
+/** The sign to put before a shortened amount such as "NT$3.8T"; nothing for pence */
+export function currencySymbol(currency = 'USD'): string {
+  return currency in SMALL_UNITS ? '' : formatMoney(0, currency, 0).replace('0', '');
+}
+
 export function formatPercent(value: number, showSign = true): string {
   const sign = showSign && value > 0 ? '+' : '';
   return `${sign}${value.toFixed(2)}%`;
@@ -117,8 +150,22 @@ export function formatRatio(value: number | null | undefined): string {
 /**
  * Format a percentage value (already in percent form)
  */
-export function formatPercentValue(value: number | null | undefined): string {
+export function formatPercentValue(value: number | null | undefined, showSign = true): string {
   if (value === null || value === undefined) return 'N/A';
-  const sign = value > 0 ? '+' : '';
-  return `${sign}${value.toFixed(2)}%`;
+  return formatPercent(value, showSign);
+}
+
+/**
+ * Format a change with its sign, never as "-0.0%"
+ */
+export function formatChange(percent: number, digits = 1): string {
+  const text = percent.toFixed(digits);
+  if (Number(text) === 0) return `${text.replace('-', '')}%`;
+  return `${percent > 0 ? '+' : ''}${text}%`;
+}
+
+/** What a VIX level says about the market */
+export function describeVix(vix: number): string {
+  if (vix > 25) return 'high fear';
+  return vix > 20 ? 'elevated' : 'calm';
 }

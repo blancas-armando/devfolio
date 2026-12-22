@@ -11,7 +11,7 @@ import type { EventsCalendar } from '../../services/market.js';
 import { Panel, PanelRow, Section } from '../../components/core/Panel/index.js';
 import { palette, semantic } from '../../design/tokens.js';
 import { symbols } from '../../design/symbols.js';
-import { formatCurrency, formatPercent } from '../../utils/format.js';
+import { formatMoney, formatPercent } from '../../utils/format.js';
 import { EmptyState, emptyStatePresets } from '../../components/feedback/EmptyState.js';
 
 export interface WatchlistViewProps {
@@ -30,7 +30,7 @@ function QuoteRow({ quote }: { quote: Quote }): React.ReactElement {
         <Text bold color={palette.text}>{quote.symbol}</Text>
       </InkBox>
       <InkBox width={14}>
-        <Text color={palette.text}>{formatCurrency(quote.price)}</Text>
+        <Text color={palette.text}>{formatMoney(quote.price, quote.currency)}</Text>
       </InkBox>
       <Text color={isUp ? semantic.positive : semantic.negative}>
         {arrow} {formatPercent(quote.changePercent)}

@@ -1,0 +1,27 @@
+import { expect, it } from 'vitest';
+import { analyzeBeatsAndMisses, mergeQuarters } from './earnings.js';
+
+const eps = (quarter: string, epsActual: number, epsEstimate: number) => ({ quarter: new Date(quarter), epsActual, epsEstimate });
+const statement = (endDate: string, totalRevenue: number) => ({ endDate: new Date(endDate), data: { totalRevenue } });
+
+it('includes a quarter that has earnings per share but no statement yet', () => {
+  const quarters = mergeQuarters(
+    [statement('2026-06-30', 20), statement('2026-03-31', 10)],
+    [eps('2026-03-31', 0.44, 0.42), eps('2026-06-30', 0.5, 0.4), eps('2026-09-30', 0.42, 0.44)]
+  );
+
+  expect(quarters.map(q => [q.quarter, q.revenue.actual, q.eps.comment])).toEqual([
+    ['Sep 2026', null, 'Miss'],
+    ['Jun 2026', 20, 'Beat'],
+    ['Mar 2026', 10, 'Beat'],
+  ]);
+  const record = analyzeBeatsAndMisses(quarters);
+  expect(record.beatRate).toBeCloseTo(66.67);
+  expect(record.consecutiveBeats).toBe(0);
+});
+
+it('has no track record without earnings per share', () => {
+  const record = analyzeBeatsAndMisses(mergeQuarters([statement('2026-06-30', 20)], []));
+
+  expect(record).toEqual({ beatRate: null, avgSurprise: null, consecutiveBeats: null });
+});

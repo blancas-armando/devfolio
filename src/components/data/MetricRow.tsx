@@ -55,7 +55,7 @@ export function MetricRow({
   }
 
   // Pad label for alignment
-  const paddedLabel = label.padEnd(labelWidth);
+  const paddedLabel = `${label.padEnd(labelWidth - 1)} `;
 
   return (
     <InkBox marginLeft={indent}>

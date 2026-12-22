@@ -5,6 +5,7 @@
 
 import chalk from 'chalk';
 import asciichart from 'asciichart';
+import { samplePoints } from '../../components/data/samplePoints.js';
 import type { ETFProfile } from '../../types/index.js';
 import { formatCurrency, formatPercent } from '../../utils/format.js';
 import { stripAnsi, formatLargeNumber } from '../ui.js';
@@ -187,15 +188,15 @@ export function displayETFProfile(etf: ETFProfile): void {
   const perfItems: [string, number | null][] = [
     ['YTD', etf.ytdReturn],
     ['1 Year', etf.oneYearReturn],
-    ['3 Year', etf.threeYearReturn],
-    ['5 Year', etf.fiveYearReturn],
+    ['3 Year (per year)', etf.threeYearReturn],
+    ['5 Year (per year)', etf.fiveYearReturn],
   ];
 
   for (const [label, value] of perfItems) {
     const valueStr = value !== null
       ? (value >= 0 ? chalk.green(formatPercentDisplay(value)) : chalk.red(formatPercentDisplay(value)))
       : chalk.dim('N/A');
-    const line = `${chalk.dim(label.padEnd(10))} ${valueStr}`;
+    const line = `${chalk.dim(label.padEnd(18))} ${valueStr}`;
     const stripped = stripAnsi(line);
     const padding = Math.max(0, innerWidth - stripped.length);
     console.log(chalk.cyan('│') + ' ' + line + ' '.repeat(padding) + ' ' + chalk.cyan('│'));
@@ -216,15 +217,7 @@ export function displayETFProfile(etf: ETFProfile): void {
     const chartWidth = innerWidth - 10; // Leave room for Y-axis labels
 
     // Resample data if needed to fit width
-    let chartData = etf.historicalPrices;
-    if (chartData.length > chartWidth) {
-      const step = chartData.length / chartWidth;
-      chartData = [];
-      for (let i = 0; i < chartWidth; i++) {
-        const idx = Math.floor(i * step);
-        chartData.push(etf.historicalPrices[idx]);
-      }
-    }
+    const chartData = samplePoints(etf.historicalPrices, chartWidth);
 
     const chart = asciichart.plot(chartData, {
       height: chartHeight,
@@ -312,8 +305,8 @@ export function displayETFComparison(etfs: ETFProfile[]): void {
     { label: 'Yield', values: etfs.map(e => e.yield !== null ? e.yield.toFixed(2) + '%' : 'N/A') },
     { label: 'YTD Return', values: etfs.map(e => e.ytdReturn) },
     { label: '1 Year Return', values: etfs.map(e => e.oneYearReturn) },
-    { label: '3 Year Return', values: etfs.map(e => e.threeYearReturn) },
-    { label: '5 Year Return', values: etfs.map(e => e.fiveYearReturn) },
+    { label: '3Y per year', values: etfs.map(e => e.threeYearReturn) },
+    { label: '5Y per year', values: etfs.map(e => e.fiveYearReturn) },
     { label: 'Beta', values: etfs.map(e => e.beta !== null ? e.beta.toFixed(2) : 'N/A') },
   ];
 

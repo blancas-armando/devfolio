@@ -157,7 +157,7 @@ export function MarketOverviewView({ overview }: MarketOverviewProps): React.Rea
       </Section>
 
       {/* Top Movers Section */}
-      <Section title="Top Movers">
+      <Section title={`Top Movers of ${overview.breadth.total} large companies`}>
         <MoverList movers={overview.gainers} isGainer={true} />
         <MoverList movers={overview.losers} isGainer={false} />
       </Section>

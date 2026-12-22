@@ -1,65 +1,26 @@
-import YahooFinance from 'yahoo-finance2';
+import { htmlToText } from '../utils/html.js';
+import {
+  getCached,
+  getRateLimitStatus,
+  getRefreshMultiplier,
+  MARKET_OUTAGE,
+  nullIfUnknownSymbol,
+  setCache,
+  shouldThrottle,
+  trackedApiCall,
+  yahooFinance,
+} from './market/client.js';
+import { getQuoteSummary } from './market/quoteSummary.js';
 import { Readability } from '@mozilla/readability';
 import { JSDOM } from 'jsdom';
-import { execSync } from 'child_process';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import type { Quote } from '../types/index.js';
+import { getTrailingCashFlow } from './market/statements.js';
+import { majorCurrency } from '../utils/format.js';
+import { calculateReturns, type DailyClose } from '../utils/returns.js';
 import { CACHE_TTL, HISTORICAL_DAYS } from '../constants/index.js';
-import { recordApiCall, recordCacheHit, recordError } from './stats.js';
-import {
-  rateLimitedCall,
-  getRefreshMultiplier,
-  getRateLimitStatus,
-  shouldThrottle,
-} from './ratelimit.js';
-import { cacheQuote, cacheQuotes, getCachedQuote, getCachedQuotes, type CachedQuote } from '../db/quoteCache.js';
-
-// Initialize Yahoo Finance client with notices suppressed
-const yahooFinance = new YahooFinance({
-  suppressNotices: ['yahooSurvey'],
-  versionCheck: false,
-});
-
-// Simple in-memory cache
-const cache = new Map<string, { data: unknown; expires: number }>();
-
-function getCached<T>(key: string): T | null {
-  const entry = cache.get(key);
-  if (!entry) return null;
-  if (Date.now() > entry.expires) {
-    cache.delete(key);
-    return null;
-  }
-  recordCacheHit(key);
-  return entry.data as T;
-}
-
-function setCache(key: string, data: unknown, ttlMs: number) {
-  cache.set(key, { data, expires: Date.now() + ttlMs });
-}
-
-// Wrapper to track API calls with rate limiting
-async function trackedApiCall<T>(
-  endpoint: string,
-  fn: () => Promise<T>,
-  options: { essential?: boolean; dedupeKey?: string } = {}
-): Promise<T> {
-  const start = Date.now();
-  try {
-    const result = await rateLimitedCall(
-      endpoint,
-      async () => {
-        const data = await fn();
-        recordApiCall(endpoint, false, Date.now() - start);
-        return data;
-      },
-      options
-    );
-    return result;
-  } catch (error) {
-    recordError(error instanceof Error ? error.message : 'Unknown error');
-    throw error;
-  }
-}
+import { cacheQuote, cacheQuotes, getCachedQuote, getCachedQuotes } from '../db/quoteCache.js';
 
 // Re-export rate limit utilities for use by other modules
 export { getRefreshMultiplier, getRateLimitStatus, shouldThrottle };
@@ -80,6 +41,10 @@ export interface CompanyProfile {
 
   // Price Data
   price: number;
+  /** Currency of the price; GBp means pence */
+  currency: string;
+  /** Currency of revenue, cash flow and the balance sheet */
+  financialCurrency: string;
   change: number;
   changePercent: number;
   high52w: number | null;
@@ -171,6 +136,33 @@ export interface GetQuoteOptions {
   fresh?: boolean;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const QUOTE_CACHE_MS = 10_000;
+
+type YahooQuote = Awaited<ReturnType<typeof yahooFinance.quote>>;
+
+/** Leaves out quotes without a price or a change, so neither is ever shown as 0 */
+function priced(quotes: YahooQuote[]): YahooQuote[] {
+  return quotes.filter(quote => quote.regularMarketPrice && quote.regularMarketChangePercent !== undefined);
+}
+
+/** Null when Yahoo has no price, so a missing price is never mistaken for zero */
+function toQuote(result: YahooQuote | undefined): Quote | null {
+  if (!result?.regularMarketPrice) return null;
+  return {
+    symbol: result.symbol,
+    price: result.regularMarketPrice,
+    currency: result.currency,
+    change: result.regularMarketChange ?? 0,
+    changePercent: result.regularMarketChangePercent ?? 0,
+    volume: result.regularMarketVolume ?? 0,
+    marketCap: result.marketCap,
+    pe: result.trailingPE,
+    high52w: result.fiftyTwoWeekHigh || undefined, // Yahoo sends 0 when it has no value
+    low52w: result.fiftyTwoWeekLow || undefined,
+  };
+}
+
 export async function getQuote(
   symbol: string,
   options: GetQuoteOptions = {}
@@ -185,35 +177,14 @@ export async function getQuote(
   }
 
   try {
-    const result = await yahooFinance.quote(symbol);
-    if (!result) return null;
+    const quote = toQuote(await yahooFinance.quote(symbol));
+    if (!quote) return null;
 
-    const quote: Quote = {
-      symbol: result.symbol,
-      price: result.regularMarketPrice ?? 0,
-      change: result.regularMarketChange ?? 0,
-      changePercent: result.regularMarketChangePercent ?? 0,
-      volume: result.regularMarketVolume ?? 0,
-      marketCap: result.marketCap,
-      pe: result.trailingPE,
-      high52w: result.fiftyTwoWeekHigh,
-      low52w: result.fiftyTwoWeekLow,
-    };
-
-    // Shorter cache for quotes - 10 seconds (in-memory)
-    setCache(cacheKey, quote, 10_000);
-
-    // Also persist to database for offline viewing
+    setCache(cacheKey, quote, QUOTE_CACHE_MS);
     cacheQuote(quote);
-
     return quote;
-  } catch {
-    // Try persistent cache fallback for offline viewing
-    const persistentCached = getCachedQuote(symbol);
-    if (persistentCached) {
-      return persistentCached;
-    }
-    return null;
+  } catch (error) {
+    return getCachedQuote(symbol) ?? nullIfUnknownSymbol(error);
   }
 }
 
@@ -252,48 +223,38 @@ export async function getQuotes(
     const results = await trackedApiCall(
       `quote/batch/${uncached.length}`,
       () => yahooFinance.quote(uncached),
-      { dedupeKey: `quotes:${uncached.sort().join(',')}` }
+      { dedupeKey: `quotes:${[...uncached].sort().join(',')}` }
     );
 
-    const resultsArray = Array.isArray(results) ? results : [results];
-    const freshQuotes: Quote[] = [];
+    const freshQuotes = results.map(toQuote).filter((quote): quote is Quote => quote !== null);
+    for (const quote of freshQuotes) setCache(`quote:${quote.symbol}`, quote, QUOTE_CACHE_MS);
+    if (freshQuotes.length > 0) cacheQuotes(freshQuotes);
 
-    for (const result of resultsArray) {
-      if (!result) continue;
-
-      const quote: Quote = {
-        symbol: result.symbol,
-        price: result.regularMarketPrice ?? 0,
-        change: result.regularMarketChange ?? 0,
-        changePercent: result.regularMarketChangePercent ?? 0,
-        volume: result.regularMarketVolume ?? 0,
-        marketCap: result.marketCap,
-        pe: result.trailingPE,
-        high52w: result.fiftyTwoWeekHigh,
-        low52w: result.fiftyTwoWeekLow,
-      };
-
-      // Cache individual quotes (in-memory)
-      setCache(`quote:${quote.symbol}`, quote, 10_000);
-      freshQuotes.push(quote);
-    }
-
-    // Persist all fresh quotes to database for offline viewing
-    if (freshQuotes.length > 0) {
-      cacheQuotes(freshQuotes);
-    }
-
-    return [...cached, ...freshQuotes];
-  } catch {
-    // Fallback to persistent cache for offline viewing
-    if (cached.length === 0) {
-      const persistentCached = getCachedQuotes(symbols);
-      if (persistentCached.length > 0) {
-        return persistentCached;
-      }
-    }
-    return cached; // Return in-memory cached quotes on error
+    return inOrder(symbols, [...cached, ...freshQuotes]);
+  } catch (error) {
+    const available = [...cached, ...getCachedQuotes(uncached)];
+    if (available.length === 0) nullIfUnknownSymbol(error);
+    return inOrder(symbols, available);
   }
+}
+
+/**
+ * The symbols Yahoo has no price for. Fails when it can't be reached, unlike getQuotes, which
+ * then falls back on saved prices and leaves out the rest.
+ */
+export async function findUnknownSymbols(symbols: string[]): Promise<string[]> {
+  try {
+    const results = await trackedApiCall('quote/known', () => yahooFinance.quote(symbols), { essential: true });
+    const known = results.filter(result => result.regularMarketPrice).map(result => result.symbol);
+    return symbols.filter(symbol => !known.includes(symbol));
+  } catch (error) {
+    nullIfUnknownSymbol(error);
+    return symbols;
+  }
+}
+
+function inOrder(symbols: string[], quotes: Quote[]): Quote[] {
+  return symbols.flatMap(symbol => quotes.find(quote => quote.symbol === symbol) ?? []);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -336,16 +297,14 @@ export async function getCompanyProfile(
 
   try {
     // Fetch comprehensive data using quoteSummary
-    const result = await yahooFinance.quoteSummary(symbol, {
-      modules: [
-        'price',
-        'summaryProfile',
-        'summaryDetail',
-        'financialData',
-        'defaultKeyStatistics',
-        'earnings',
-      ],
-    });
+    const result = await getQuoteSummary(symbol, [
+      'price',
+      'summaryProfile',
+      'summaryDetail',
+      'financialData',
+      'defaultKeyStatistics',
+      'earnings',
+    ]);
 
     const price = result.price;
     const profile = result.summaryProfile;
@@ -353,19 +312,30 @@ export async function getCompanyProfile(
     const financial = result.financialData;
     const stats = result.defaultKeyStatistics;
 
-    if (!price) return null;
+    if (!price?.regularMarketPrice) return null;
 
-    // Fetch historical prices and performance returns
-    const [historicalDataWithDates, perfReturns] = await Promise.all([
+    // Yahoo divides a price in one currency by results in another, so those ratios mean nothing
+    const currency = price.currency ?? 'USD';
+    const financialCurrency = financial?.financialCurrency ?? majorCurrency(currency);
+    const sameCurrency = majorCurrency(currency) === financialCurrency;
+    // For BRK-B Yahoo mixes in numbers of the A share, 1,500 times bigger
+    const isOtherShareClass = (stats?.priceToBook ?? 1) < 0.01 && (stats?.bookValue ?? 0) > 0;
+    const hasValuation = sameCurrency && !isOtherShareClass;
+    // Yahoo divides pence by a book value in pounds
+    const priceUnit = currency === majorCurrency(currency) ? 1 : 100;
+
+    // Fetch historical prices, performance returns and cash flow
+    const [historicalDataWithDates, perfReturns, cashFlow] = await Promise.all([
       getHistoricalDataWithDates(symbol, days),
       getPerformanceReturns(symbol),
+      getTrailingCashFlow(symbol),
     ]);
     const historicalPrices = historicalDataWithDates.map(d => d.close);
 
     const companyProfile: CompanyProfile = {
       // Identity
       symbol: price.symbol ?? symbol,
-      name: price.shortName ?? price.longName ?? symbol,
+      name: price.longName ?? price.shortName ?? symbol,
       description: profile?.longBusinessSummary ?? '',
       sector: profile?.sector ?? 'N/A',
       industry: profile?.industry ?? 'N/A',
@@ -373,17 +343,19 @@ export async function getCompanyProfile(
       employees: profile?.fullTimeEmployees ?? null,
 
       // Price Data
-      price: price.regularMarketPrice ?? 0,
+      price: price.regularMarketPrice,
+      currency,
+      financialCurrency,
       change: price.regularMarketChange ?? 0,
       // quoteSummary returns decimals (0.08 = 8%), need to multiply by 100
       changePercent: (price.regularMarketChangePercent ?? 0) * 100,
-      high52w: detail?.fiftyTwoWeekHigh ?? null,
-      low52w: detail?.fiftyTwoWeekLow ?? null,
+      high52w: detail?.fiftyTwoWeekHigh || null, // Yahoo sends 0 when it has no value
+      low52w: detail?.fiftyTwoWeekLow || null,
       avgVolume: detail?.averageVolume ?? null,
 
       // Market Data
       marketCap: price.marketCap ?? null,
-      enterpriseValue: stats?.enterpriseValue ?? null,
+      enterpriseValue: hasValuation ? stats?.enterpriseValue ?? null : null,
       sharesOutstanding: stats?.sharesOutstanding ?? null,
       floatShares: stats?.floatShares ?? null,
       beta: detail?.beta ?? null,
@@ -392,41 +364,36 @@ export async function getCompanyProfile(
       revenue: financial?.totalRevenue ?? null,
       revenueGrowth: financial?.revenueGrowth != null ? financial.revenueGrowth * 100 : null,
       grossProfit: financial?.grossProfits ?? null,
-      grossMargin: financial?.grossMargins != null ? financial.grossMargins * 100 : null,
+      grossMargin: financial?.grossMargins ? financial.grossMargins * 100 : null, // Yahoo sends 0 for banks, which have none
       operatingMargin: financial?.operatingMargins != null ? financial.operatingMargins * 100 : null,
-      profitMargin: financial?.profitMargins != null ? financial.profitMargins * 100 : null,
+      profitMargin: financial?.profitMargins ? financial.profitMargins * 100 : null, // 0 also means missing, as for KULR
       ebitda: financial?.ebitda ?? null,
       netIncome: stats?.netIncomeToCommon ?? null,
       eps: stats?.trailingEps ?? null,
       epsGrowth: stats?.earningsQuarterlyGrowth != null ? stats.earningsQuarterlyGrowth * 100 : null,
-      freeCashFlow: financial?.freeCashflow ?? null,
-      operatingCashFlow: financial?.operatingCashflow ?? null,
-      // CAPEX derived as OCF - FCF (represented as negative, so we negate)
-      capitalExpenditures: financial?.operatingCashflow && financial?.freeCashflow
-        ? financial.operatingCashflow - financial.freeCashflow
-        : null,
+      ...cashFlow,
 
       // Balance Sheet
       totalCash: financial?.totalCash ?? null,
       totalDebt: financial?.totalDebt ?? null,
-      debtToEquity: financial?.debtToEquity ?? null,
+      debtToEquity: financial?.debtToEquity != null ? financial.debtToEquity / 100 : null, // Yahoo sends a percent
       currentRatio: financial?.currentRatio ?? null,
-      bookValue: stats?.bookValue ?? null,
+      bookValue: hasValuation ? stats?.bookValue ?? null : null,
 
       // Valuation
       peRatio: detail?.trailingPE ?? null,
-      forwardPE: stats?.forwardPE ?? null,
+      forwardPE: detail?.forwardPE ?? (currency === financialCurrency ? stats?.forwardPE : null) ?? null,
       pegRatio: stats?.pegRatio ?? null,
-      priceToSales: typeof stats?.priceToSalesTrailing12Months === 'number' ? stats.priceToSalesTrailing12Months : null,
-      priceToBook: stats?.priceToBook ?? null,
-      evToRevenue: stats?.enterpriseToRevenue ?? null,
-      evToEbitda: stats?.enterpriseToEbitda ?? null,
+      priceToSales: sameCurrency ? detail?.priceToSalesTrailing12Months ?? null : null,
+      priceToBook: hasValuation && stats?.priceToBook != null ? stats.priceToBook / priceUnit : null,
+      evToRevenue: hasValuation ? stats?.enterpriseToRevenue ?? null : null,
+      evToEbitda: hasValuation ? stats?.enterpriseToEbitda ?? null : null,
 
       // Dividends (quoteSummary returns decimals for percentages)
       dividendYield: detail?.dividendYield != null ? detail.dividendYield * 100 : null,
       dividendRate: detail?.dividendRate ?? null,
       payoutRatio: detail?.payoutRatio != null ? detail.payoutRatio * 100 : null,
-      exDividendDate: detail?.exDividendDate ? new Date(detail.exDividendDate).toLocaleDateString() : null,
+      exDividendDate: detail?.exDividendDate ? new Date(detail.exDividendDate).toLocaleDateString('en-US', { timeZone: 'UTC' }) : null,
 
       // Analyst Data
       targetPrice: financial?.targetMeanPrice ?? null,
@@ -437,14 +404,7 @@ export async function getCompanyProfile(
 
       // Performance & Chart Data
       asOfDate: new Date(),
-      oneMonthReturn: perfReturns.oneMonthReturn,
-      threeMonthReturn: perfReturns.threeMonthReturn,
-      sixMonthReturn: perfReturns.sixMonthReturn,
-      ytdReturn: perfReturns.ytdReturn,
-      oneYearReturn: perfReturns.oneYearReturn,
-      threeYearReturn: perfReturns.threeYearReturn,
-      fiveYearReturn: perfReturns.fiveYearReturn,
-      tenYearReturn: perfReturns.tenYearReturn,
+      ...perfReturns,
       historicalPrices,
       historicalData: historicalDataWithDates,
     };
@@ -452,8 +412,8 @@ export async function getCompanyProfile(
     // 10 second cache for profiles (same as quotes for consistency)
     setCache(cacheKey, companyProfile, 10_000);
     return companyProfile;
-  } catch {
-    return null;
+  } catch (error) {
+    return nullIfUnknownSymbol(error);
   }
 }
 
@@ -616,6 +576,8 @@ export interface IntradayBar {
 
 export interface IntradayData {
   symbol: string;
+  /** Currency of the prices; GBp means pence */
+  currency: string;
   bars: IntradayBar[];
   dayOpen: number;
   dayHigh: number;
@@ -645,6 +607,18 @@ export interface IntradayData {
   };
 }
 
+/** Only the bars of the newest trading day, in the exchange's own time zone */
+function lastSession(bars: IntradayBar[], gmtOffsetSeconds: number): IntradayBar[] {
+  const day = ({ time }: IntradayBar): string => exchangeTime(time, gmtOffsetSeconds).toISOString().slice(0, 10);
+  const newest = bars.at(-1);
+  return newest ? bars.filter(bar => day(bar) === day(newest)) : [];
+}
+
+/** Yahoo's PREPRE and POSTPOST are the hours of the night, when nothing trades */
+function toMarketState(state: string | undefined): IntradayData['marketState'] {
+  return state === 'PRE' || state === 'REGULAR' || state === 'POST' ? state : 'CLOSED';
+}
+
 export async function getIntradayData(symbol: string): Promise<IntradayData | null> {
   // Short-term cache for intraday data (8 seconds) - reduces API calls in live mode
   // This is separate from the regular cache and works even in live mode
@@ -654,27 +628,26 @@ export async function getIntradayData(symbol: string): Promise<IntradayData | nu
 
   try {
     const now = new Date();
-    const marketOpen = new Date(now);
-    marketOpen.setHours(9, 30, 0, 0); // 9:30 AM
 
     // Fetch chart and quote data in parallel (with tracking and deduplication)
-    const [chartResult, quoteResult] = await Promise.all([
+    const [chartResult, quoteResult, returns] = await Promise.all([
       trackedApiCall(
         `chart/${symbol}`,
         () => yahooFinance.chart(symbol, {
-          period1: marketOpen,
+          // Long enough to reach the last session over a weekend or a holiday
+          period1: new Date(now.getTime() - 7 * DAY_MS),
           period2: now,
           interval: '5m',
+          includePrePost: false,
         }),
         { dedupeKey: `intraday-chart:${symbol}`, essential: true }
       ),
       trackedApiCall(
         `quoteSummary/${symbol}`,
-        () => yahooFinance.quoteSummary(symbol, {
-          modules: ['price', 'summaryDetail', 'defaultKeyStatistics'],
-        }),
+        () => getQuoteSummary(symbol, ['price', 'summaryDetail']),
         { dedupeKey: `intraday-quote:${symbol}`, essential: true }
       ),
+      getPerformanceReturns(symbol),
     ]);
 
     const meta = chartResult.meta;
@@ -682,15 +655,11 @@ export async function getIntradayData(symbol: string): Promise<IntradayData | nu
 
     const price = quoteResult.price;
     const summary = quoteResult.summaryDetail;
-    const keyStats = quoteResult.defaultKeyStatistics;
 
-    const bars: IntradayBar[] = chartResult.quotes
-      .filter(q => q.date && q.close !== null && q.close !== undefined)
-      .map(q => ({
-        time: q.date!,
-        price: q.close!,
-        volume: q.volume ?? 0,
-      }));
+    const bars = lastSession(
+      chartResult.quotes.flatMap(q => (q.close != null ? [{ time: q.date, price: q.close, volume: q.volume ?? 0 }] : [])),
+      meta.gmtoffset
+    );
 
     // Calculate VWAP (Volume Weighted Average Price)
     let vwapNumerator = 0;
@@ -702,28 +671,7 @@ export async function getIntradayData(symbol: string): Promise<IntradayData | nu
     const currentPrice = Number(price?.regularMarketPrice) || (meta.regularMarketPrice ?? bars[bars.length - 1]?.price ?? 0);
     const vwap = vwapDenominator > 0 ? vwapNumerator / vwapDenominator : currentPrice;
 
-    // Determine market state - normalize various API values
-    let marketState: 'PRE' | 'REGULAR' | 'POST' | 'CLOSED' = 'CLOSED';
-    const state = String(price?.marketState ?? meta.marketState ?? '').toUpperCase();
-    if (state.includes('PRE')) marketState = 'PRE';
-    else if (state.includes('REGULAR') || state === 'OPEN') marketState = 'REGULAR';
-    else if (state.includes('POST') || state.includes('AFTER')) marketState = 'POST';
-    else if (state.includes('CLOSE')) marketState = 'CLOSED';
-    else {
-      // Fallback: determine from current time (US Eastern)
-      const etHour = now.toLocaleString('en-US', { timeZone: 'America/New_York', hour: 'numeric', hour12: false });
-      const etMinute = now.toLocaleString('en-US', { timeZone: 'America/New_York', minute: 'numeric' });
-      const hour = parseInt(etHour, 10);
-      const minute = parseInt(etMinute, 10);
-      const timeInMinutes = hour * 60 + minute;
-      const isWeekday = [1, 2, 3, 4, 5].includes(now.getDay());
-
-      if (isWeekday) {
-        if (timeInMinutes >= 4 * 60 && timeInMinutes < 9 * 60 + 30) marketState = 'PRE';
-        else if (timeInMinutes >= 9 * 60 + 30 && timeInMinutes < 16 * 60) marketState = 'REGULAR';
-        else if (timeInMinutes >= 16 * 60 && timeInMinutes < 20 * 60) marketState = 'POST';
-      }
-    }
+    const marketState = toMarketState(price?.marketState);
 
     // Calculate day high/low from bars if not in meta
     const barPrices = bars.map(b => b.price);
@@ -734,15 +682,11 @@ export async function getIntradayData(symbol: string): Promise<IntradayData | nu
     // Get average volume from quote data (more reliable)
     const avgVolume = Number(summary?.averageVolume) || Number(price?.averageDailyVolume3Month) || 0;
 
-    // Calculate relative volume properly - compare to expected volume at this time of day
-    // Approximate: if market has been open X hours out of 6.5, expect X/6.5 of avg volume
-    const marketOpenTime = 9 * 60 + 30; // 9:30 AM in minutes
-    const marketCloseTime = 16 * 60; // 4:00 PM in minutes
-    const etHour = parseInt(now.toLocaleString('en-US', { timeZone: 'America/New_York', hour: 'numeric', hour12: false }), 10);
-    const etMinute = parseInt(now.toLocaleString('en-US', { timeZone: 'America/New_York', minute: 'numeric' }), 10);
-    const currentTimeMinutes = etHour * 60 + etMinute;
-    const minutesIntoSession = Math.max(0, Math.min(currentTimeMinutes - marketOpenTime, marketCloseTime - marketOpenTime));
-    const sessionProgress = minutesIntoSession / (marketCloseTime - marketOpenTime);
+    // Compare with the volume expected by this time of day, or with a full day once the session is over
+    const { start, end } = meta.currentTradingPeriod.regular;
+    const sessionProgress = marketState === 'REGULAR'
+      ? Math.min((now.getTime() - start.getTime()) / (end.getTime() - start.getTime()), 1)
+      : 1;
     const expectedVolume = avgVolume * sessionProgress;
     const relativeVolume = expectedVolume > 0 ? totalVolume / expectedVolume : 0;
 
@@ -755,6 +699,7 @@ export async function getIntradayData(symbol: string): Promise<IntradayData | nu
 
     const intradayData: IntradayData = {
       symbol: meta.symbol ?? symbol,
+      currency: price?.currency ?? meta.currency ?? 'USD',
       bars,
       dayOpen: Number(price?.regularMarketOpen) || Number(meta.regularMarketOpen ?? meta.chartPreviousClose ?? currentPrice),
       dayHigh: dayHigh === -Infinity ? currentPrice : dayHigh,
@@ -773,14 +718,13 @@ export async function getIntradayData(symbol: string): Promise<IntradayData | nu
       fiftyTwoWeekLow,
       marketCap: Number(price?.marketCap) || 0,
       peRatio: Number(summary?.trailingPE) || null,
-      // Performance periods (Yahoo returns these as decimals, convert to %)
       performance: {
-        week: keyStats?.['52WeekChange'] !== undefined ? null : null, // 5-day not directly available
-        month: null, // Not directly available
-        threeMonth: null, // Not directly available
-        sixMonth: null, // Not directly available
-        ytd: keyStats?.ytdReturn !== undefined ? Number(keyStats.ytdReturn) * 100 : null,
-        year: keyStats?.['52WeekChange'] !== undefined ? Number(keyStats['52WeekChange']) * 100 : null,
+        week: returns.oneWeekReturn,
+        month: returns.oneMonthReturn,
+        threeMonth: returns.threeMonthReturn,
+        sixMonth: returns.sixMonthReturn,
+        ytd: returns.ytdReturn,
+        year: returns.oneYearReturn,
       },
     };
 
@@ -810,7 +754,7 @@ export async function getMarketContextQuick(): Promise<MarketContext> {
       () => yahooFinance.quote(['SPY', 'QQQ', '^VIX']),
       { dedupeKey: 'market-context', essential: true }
     );
-    const arr = Array.isArray(quotes) ? quotes : [quotes];
+    const arr = priced(quotes);
 
     const spyQuote = arr.find(q => q.symbol === 'SPY');
     const qqqQuote = arr.find(q => q.symbol === 'QQQ');
@@ -852,6 +796,7 @@ export function parseTimeframe(input: string): ChartTimeframe | null {
 // ═══════════════════════════════════════════════════════════════════════════
 
 export interface PerformanceReturns {
+  oneWeekReturn: number | null;
   oneMonthReturn: number | null;
   threeMonthReturn: number | null;
   sixMonthReturn: number | null;
@@ -862,88 +807,44 @@ export interface PerformanceReturns {
   tenYearReturn: number | null;
 }
 
-export async function getPerformanceReturns(symbol: string): Promise<PerformanceReturns> {
-  const cacheKey = `perf:${symbol}`;
-  const cached = getCached<PerformanceReturns>(cacheKey);
+/** The same moment with UTC fields that read as the exchange's local time */
+function exchangeTime(date: Date, gmtOffsetSeconds: number): Date {
+  return new Date(date.getTime() + gmtOffsetSeconds * 1000);
+}
+
+/** Every daily close of the last ten years, oldest first, on the exchange's own dates */
+export async function getDailyCloses(symbol: string): Promise<DailyClose[]> {
+  const cacheKey = `daily-closes:${symbol}`;
+  const cached = getCached<DailyClose[]>(cacheKey);
   if (cached) return cached;
 
-  try {
-    const now = new Date();
+  const { quotes, meta } = await yahooFinance.chart(symbol, {
+    period1: new Date(Date.now() - (10 * 366 + 14) * DAY_MS), // Two weeks more, to have a close before the first day
+    interval: '1d',
+  });
+  const closes = quotes.flatMap(({ date, close }) =>
+    close != null ? [{ date: exchangeTime(date, meta.gmtoffset), close }] : []
+  );
+  setCache(cacheKey, closes, CACHE_TTL.historical);
+  return closes;
+}
 
-    // Fetch 10 years of data to calculate all returns
-    const tenYearsAgo = new Date(now);
-    tenYearsAgo.setFullYear(tenYearsAgo.getFullYear() - 10);
+export async function getPerformanceReturns(symbol: string): Promise<PerformanceReturns> {
+  const closes = await getDailyCloses(symbol).catch(() => []);
+  const latest = closes.at(-1);
+  const returns = calculateReturns(closes, latest?.close ?? 0, latest?.date);
 
-    const result = await yahooFinance.chart(symbol, {
-      period1: tenYearsAgo,
-      period2: now,
-      interval: '1wk', // Weekly for longer history
-    });
-
-    const quotes = result.quotes.filter(q => q.close !== null && q.close !== undefined);
-    if (quotes.length === 0) {
-      return {
-        oneMonthReturn: null, threeMonthReturn: null, sixMonthReturn: null,
-        ytdReturn: null, oneYearReturn: null, threeYearReturn: null,
-        fiveYearReturn: null, tenYearReturn: null,
-      };
-    }
-
-    const currentPrice = quotes[quotes.length - 1].close!;
-
-    // Helper to calculate return from a target date
-    const calcReturn = (targetDate: Date): number | null => {
-      const quote = quotes.find(q => new Date(q.date) >= targetDate);
-      if (quote && quote.close) {
-        return ((currentPrice - quote.close) / quote.close) * 100;
-      }
-      return null;
-    };
-
-    // Calculate target dates
-    const oneMonthAgo = new Date(now);
-    oneMonthAgo.setMonth(oneMonthAgo.getMonth() - 1);
-
-    const threeMonthsAgo = new Date(now);
-    threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
-
-    const sixMonthsAgo = new Date(now);
-    sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
-
-    const oneYearAgo = new Date(now);
-    oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
-
-    const threeYearsAgo = new Date(now);
-    threeYearsAgo.setFullYear(threeYearsAgo.getFullYear() - 3);
-
-    const fiveYearsAgo = new Date(now);
-    fiveYearsAgo.setFullYear(fiveYearsAgo.getFullYear() - 5);
-
-    const tenYearsAgoDate = new Date(now);
-    tenYearsAgoDate.setFullYear(tenYearsAgoDate.getFullYear() - 10);
-
-    const yearStart = new Date(now.getFullYear(), 0, 1);
-
-    const returns: PerformanceReturns = {
-      oneMonthReturn: calcReturn(oneMonthAgo),
-      threeMonthReturn: calcReturn(threeMonthsAgo),
-      sixMonthReturn: calcReturn(sixMonthsAgo),
-      ytdReturn: calcReturn(yearStart),
-      oneYearReturn: calcReturn(oneYearAgo),
-      threeYearReturn: calcReturn(threeYearsAgo),
-      fiveYearReturn: calcReturn(fiveYearsAgo),
-      tenYearReturn: calcReturn(tenYearsAgoDate),
-    };
-
-    setCache(cacheKey, returns, CACHE_TTL.historical);
-    return returns;
-  } catch {
-    return {
-      oneMonthReturn: null, threeMonthReturn: null, sixMonthReturn: null,
-      ytdReturn: null, oneYearReturn: null, threeYearReturn: null,
-      fiveYearReturn: null, tenYearReturn: null,
-    };
-  }
+  return {
+    oneWeekReturn: returns.oneWeek,
+    oneMonthReturn: returns.oneMonth,
+    threeMonthReturn: returns.threeMonth,
+    sixMonthReturn: returns.sixMonth,
+    ytdReturn: returns.ytd,
+    oneYearReturn: returns.oneYear,
+    threeYearReturn: returns.threeYear,
+    fiveYearReturn: returns.fiveYear,
+    tenYearReturn: returns.tenYear,
+  };
 }
 
 export async function getPerformanceReturnsBatch(
@@ -1010,9 +911,11 @@ export interface MarketOverview {
   gainers: MarketMover[];
   losers: MarketMover[];
   vix: number | null;
+  /** Counted over a fixed list of large companies; total says how many */
   breadth: {
     advancing: number;
     declining: number;
+    total: number;
   };
   asOfDate: Date;
 }
@@ -1078,40 +981,36 @@ export async function getMarketOverview(): Promise<MarketOverview> {
     ]);
 
     // Process indices
-    const indices: IndexQuote[] = INDEX_SYMBOLS.map(idx => {
-      const data = Array.isArray(indicesData)
-        ? indicesData.find(d => d.symbol === idx.symbol)
-        : indicesData;
+    const indices: IndexQuote[] = INDEX_SYMBOLS.flatMap(idx => {
+      const data = priced(indicesData).find(d => d.symbol === idx.symbol);
+      if (!data) return [];
       return {
         symbol: idx.symbol,
         name: idx.name,
-        price: data?.regularMarketPrice ?? 0,
-        change: data?.regularMarketChange ?? 0,
-        changePercent: data?.regularMarketChangePercent ?? 0,
-        dayHigh: data?.regularMarketDayHigh ?? null,
-        dayLow: data?.regularMarketDayLow ?? null,
+        price: data.regularMarketPrice ?? 0,
+        change: data.regularMarketChange ?? 0,
+        changePercent: data.regularMarketChangePercent ?? 0,
+        dayHigh: data.regularMarketDayHigh ?? null,
+        dayLow: data.regularMarketDayLow ?? null,
       };
     });
 
     // Process sectors
-    const sectors: SectorPerformance[] = SECTOR_ETFS.map(sec => {
-      const data = Array.isArray(sectorsData)
-        ? sectorsData.find(d => d.symbol === sec.symbol)
-        : sectorsData;
+    const sectors: SectorPerformance[] = SECTOR_ETFS.flatMap(sec => {
+      const data = priced(sectorsData).find(d => d.symbol === sec.symbol);
+      if (!data) return [];
       return {
         name: sec.name,
         symbol: sec.symbol,
-        changePercent: data?.regularMarketChangePercent ?? 0,
+        changePercent: data.regularMarketChangePercent ?? 0,
       };
     }).sort((a, b) => b.changePercent - a.changePercent);
 
     // Process movers
-    const moversArray = Array.isArray(moversData) ? moversData : [moversData];
-    const allMovers: MarketMover[] = moversArray
-      .filter(d => d && d.regularMarketChangePercent !== undefined)
+    const allMovers: MarketMover[] = priced(moversData)
       .map(d => ({
         symbol: d.symbol ?? '',
-        name: d.shortName ?? d.longName ?? d.symbol ?? '',
+        name: d.longName ?? d.shortName ?? d.symbol ?? '',
         price: d.regularMarketPrice ?? 0,
         changePercent: d.regularMarketChangePercent ?? 0,
       }));
@@ -1126,8 +1025,7 @@ export async function getMarketOverview(): Promise<MarketOverview> {
     const declining = allMovers.filter(m => m.changePercent < 0).length;
 
     // VIX
-    const vixQuote = Array.isArray(vixData) ? vixData[0] : vixData;
-    const vix = vixQuote?.regularMarketPrice ?? null;
+    const vix = vixData?.regularMarketPrice ?? null;
 
     const overview: MarketOverview = {
       indices,
@@ -1135,23 +1033,14 @@ export async function getMarketOverview(): Promise<MarketOverview> {
       gainers,
       losers,
       vix,
-      breadth: { advancing, declining },
+      breadth: { advancing, declining, total: allMovers.length },
       asOfDate: new Date(),
     };
 
     setCache(cacheKey, overview, CACHE_TTL.marketOverview);
     return overview;
-  } catch (error) {
-    // Return empty overview on error
-    return {
-      indices: [],
-      sectors: [],
-      gainers: [],
-      losers: [],
-      vix: null,
-      breadth: { advancing: 0, declining: 0 },
-      asOfDate: new Date(),
-    };
+  } catch {
+    throw new Error(MARKET_OUTAGE);
   }
 }
 
@@ -1193,14 +1082,12 @@ export async function getEventsCalendar(symbols: string[]): Promise<EventsCalend
   await Promise.all(
     symbols.map(async (symbol) => {
       try {
-        const result = await yahooFinance.quoteSummary(symbol, {
-          modules: ['calendarEvents', 'price', 'summaryDetail'],
-        });
+        const result = await getQuoteSummary(symbol, ['calendarEvents', 'price', 'summaryDetail']);
 
         const calendar = result.calendarEvents;
         const price = result.price;
         const detail = result.summaryDetail;
-        const name = price?.shortName ?? price?.longName ?? symbol;
+        const name = price?.longName ?? price?.shortName ?? symbol;
 
         // Check for upcoming earnings
         if (calendar?.earnings?.earningsDate) {
@@ -1260,57 +1147,36 @@ export interface NewsArticle {
   symbols: string[];
 }
 
-export async function getNewsFeed(symbols?: string[]): Promise<NewsArticle[]> {
-  const cacheKey = symbols ? `news:${symbols.join(',')}` : 'news:general';
+export async function getNewsFeed(symbols: string[] = []): Promise<NewsArticle[]> {
+  // Yahoo tags the day's market stories with the Dow; under SPY it mostly has retirement and fund advice
+  const queries = symbols.length > 0 ? symbols.slice(0, 5) : ['^DJI'];
+  const cacheKey = `news:${queries.join(',')}`;
   const cached = getCached<NewsArticle[]>(cacheKey);
   if (cached) return cached;
 
-  try {
-    const articles: NewsArticle[] = [];
-    const seenTitles = new Set<string>();
+  const searches = await Promise.allSettled(queries.map(query => yahooFinance.search(query, { newsCount: 10 })));
+  const failure = searches.find(search => search.status === 'rejected');
+  if (failure && searches.every(search => search.status === 'rejected')) nullIfUnknownSymbol(failure.reason);
 
-    // If specific symbols provided, get news for each
-    const symbolsToFetch = symbols && symbols.length > 0
-      ? symbols.slice(0, 5) // Limit to 5 symbols
-      : ['SPY']; // Default to S&P 500 ETF for general market news
+  const byTitle = new Map<string, NewsArticle>();
+  searches.forEach((search, i) => {
+    if (search.status === 'rejected') return;
+    for (const item of search.value.news) {
+      byTitle.set(item.title, {
+        title: item.title,
+        publisher: item.publisher ?? 'Unknown',
+        link: item.link ?? '',
+        publishedAt: new Date(item.providerPublishTime ?? Date.now()),
+        symbols: item.relatedTickers ?? [queries[i]],
+      });
+    }
+  });
 
-    await Promise.all(
-      symbolsToFetch.map(async (symbol) => {
-        try {
-          const result = await yahooFinance.search(symbol, { newsCount: 10 });
-
-          if (result.news) {
-            for (const item of result.news) {
-              // Dedupe by title
-              if (seenTitles.has(item.title)) continue;
-              seenTitles.add(item.title);
-
-              articles.push({
-                title: item.title,
-                publisher: item.publisher ?? 'Unknown',
-                link: item.link ?? '',
-                publishedAt: new Date(item.providerPublishTime ?? Date.now()),
-                symbols: item.relatedTickers ?? [symbol],
-              });
-            }
-          }
-        } catch {
-          // Skip on error
-        }
-      })
-    );
-
-    // Sort by date (newest first)
-    articles.sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime());
-
-    // Limit to 15 articles
-    const limited = articles.slice(0, 15);
-
-    setCache(cacheKey, limited, CACHE_TTL.news);
-    return limited;
-  } catch {
-    return [];
-  }
+  const articles = [...byTitle.values()]
+    .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime())
+    .slice(0, 15);
+  if (articles.length > 0) setCache(cacheKey, articles, CACHE_TTL.news);
+  return articles;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1326,16 +1192,17 @@ export interface ArticleContent {
   excerpt: string | null;
 }
 
+const execFileAsync = promisify(execFile);
+const BROWSER_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36';
+
 export async function fetchArticleContent(url: string): Promise<ArticleContent | null> {
   try {
     // Use curl to fetch (handles Yahoo's large headers that break Node.js http parser)
-    const html = execSync(
-      `curl -sL --max-time 15 -A "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36" "${url}"`,
-      {
-        encoding: 'utf8',
-        maxBuffer: 10 * 1024 * 1024, // 10MB
-        timeout: 20000,
-      }
+    // No shell: the address comes from the news feed. Not blocking, so Ctrl+C still works.
+    const { stdout: html } = await execFileAsync(
+      'curl',
+      ['-sL', '--proto', '=http,https', '--max-time', '15', '-A', BROWSER_USER_AGENT, '--', url],
+      { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024, timeout: 20000 }
     );
 
     if (!html || html.length < 100) {
@@ -1358,7 +1225,7 @@ export async function fetchArticleContent(url: string): Promise<ArticleContent |
       title: article.title ?? 'Untitled',
       byline: article.byline ?? null,
       content: article.content ?? '',
-      textContent: article.textContent ?? '',
+      textContent: htmlToText(article.content ?? ''),
       siteName: article.siteName ?? null,
       excerpt: article.excerpt ?? null,
     };
@@ -1425,6 +1292,7 @@ export interface MarketBriefData {
   // Market indicators (VIX, yields, dollar, commodities, crypto)
   indicators: {
     vix: MarketIndicator | null;
+    /** value is a yield in percent, so change is in points: times 100 for basis points */
     treasury10Y: MarketIndicator | null;
     dollarIndex: MarketIndicator | null;
     gold: MarketIndicator | null;
@@ -1439,11 +1307,12 @@ export interface MarketBriefData {
   gainers: MoverWithContext[];
   losers: MoverWithContext[];
 
-  // Market breadth (advancing vs declining)
+  /** Counted over a fixed list of large companies; total says how many */
   breadth: {
     advancing: number;
     declining: number;
     unchanged: number;
+    total: number;
   };
 
   // News
@@ -1451,31 +1320,6 @@ export interface MarketBriefData {
 
   // Upcoming earnings (next 7 days, major companies)
   upcomingEarnings: UpcomingEarnings[];
-}
-
-async function getHistoricalChange(symbol: string, days: number): Promise<number | null> {
-  try {
-    const endDate = new Date();
-    const startDate = new Date();
-    startDate.setDate(startDate.getDate() - days - 5); // Buffer for weekends
-
-    const history = await yahooFinance.chart(symbol, {
-      period1: startDate,
-      period2: endDate,
-      interval: '1d',
-    });
-
-    if (!history.quotes || history.quotes.length < 2) return null;
-
-    const oldPrice = history.quotes[0]?.close;
-    const newPrice = history.quotes[history.quotes.length - 1]?.close;
-
-    if (!oldPrice || !newPrice) return null;
-
-    return ((newPrice - oldPrice) / oldPrice) * 100;
-  } catch {
-    return null;
-  }
 }
 
 export async function getMarketBriefData(): Promise<MarketBriefData> {
@@ -1501,22 +1345,15 @@ export async function getMarketBriefData(): Promise<MarketBriefData> {
       // Top 50 stocks for movers
       yahooFinance.quote(SP500_TOP_50),
       // News
-      getNewsFeed(),
+      getNewsFeed().catch(() => []),
     ]);
 
     // Process indices
+    const indexQuotes = priced(indicesData);
     const indices: IndexWithHistory[] = await Promise.all(
-      INDEX_SYMBOLS.map(async (idx) => {
-        const data = Array.isArray(indicesData)
-          ? indicesData.find(d => d.symbol === idx.symbol)
-          : indicesData;
-
-        // Get historical changes
-        const [weekChange, monthChange, ytdChange] = await Promise.all([
-          getHistoricalChange(idx.symbol, 7),
-          getHistoricalChange(idx.symbol, 30),
-          getHistoricalChange(idx.symbol, 365), // Approximate YTD
-        ]);
+      INDEX_SYMBOLS.filter(idx => indexQuotes.some(d => d.symbol === idx.symbol)).map(async (idx) => {
+        const data = indexQuotes.find(d => d.symbol === idx.symbol);
+        const returns = await getPerformanceReturns(idx.symbol);
 
         return {
           symbol: idx.symbol,
@@ -1524,18 +1361,18 @@ export async function getMarketBriefData(): Promise<MarketBriefData> {
           price: data?.regularMarketPrice ?? 0,
           change: data?.regularMarketChange ?? 0,
           changePercent: data?.regularMarketChangePercent ?? 0,
-          weekChange,
-          monthChange,
-          ytdChange,
+          weekChange: returns.oneWeekReturn,
+          monthChange: returns.oneMonthReturn,
+          ytdChange: returns.ytdReturn,
         };
       })
     );
 
     // Process indicators
-    const indicatorsArray = Array.isArray(indicatorsData) ? indicatorsData : [indicatorsData];
+    const indicatorsArray = priced(indicatorsData);
 
     const findIndicator = (symbol: string): MarketIndicator | null => {
-      const data = indicatorsArray.find(d => d?.symbol === symbol);
+      const data = indicatorsArray.find(d => d.symbol === symbol);
       if (!data) return null;
       return {
         name: MARKET_INDICATORS.find(m => m.symbol === symbol)?.name ?? symbol,
@@ -1545,7 +1382,7 @@ export async function getMarketBriefData(): Promise<MarketBriefData> {
       };
     };
 
-    const vixData = indicatorsArray.find(d => d?.symbol === '^VIX');
+    const vixData = indicatorsArray.find(d => d.symbol === '^VIX');
     const indicators = {
       vix: vixData ? {
         name: 'VIX',
@@ -1561,31 +1398,27 @@ export async function getMarketBriefData(): Promise<MarketBriefData> {
     };
 
     // Process sectors with week change
+    const sectorQuotes = priced(sectorsData);
     const sectors: SectorWithContext[] = await Promise.all(
-      SECTOR_ETFS.map(async (sec) => {
-        const data = Array.isArray(sectorsData)
-          ? sectorsData.find(d => d.symbol === sec.symbol)
-          : sectorsData;
-
-        const weekChange = await getHistoricalChange(sec.symbol, 7);
+      SECTOR_ETFS.filter(sec => sectorQuotes.some(d => d.symbol === sec.symbol)).map(async (sec) => {
+        const data = sectorQuotes.find(d => d.symbol === sec.symbol);
+        const { oneWeekReturn } = await getPerformanceReturns(sec.symbol);
 
         return {
           name: sec.name,
           symbol: sec.symbol,
           changePercent: data?.regularMarketChangePercent ?? 0,
-          weekChange,
+          weekChange: oneWeekReturn,
         };
       })
     );
     sectors.sort((a, b) => b.changePercent - a.changePercent);
 
     // Process movers
-    const moversArray = Array.isArray(moversData) ? moversData : [moversData];
-    const allMovers: MoverWithContext[] = moversArray
-      .filter(d => d && d.regularMarketChangePercent !== undefined)
+    const allMovers: MoverWithContext[] = priced(moversData)
       .map(d => ({
         symbol: d.symbol ?? '',
-        name: d.shortName ?? d.longName ?? d.symbol ?? '',
+        name: d.longName ?? d.shortName ?? d.symbol ?? '',
         price: d.regularMarketPrice ?? 0,
         change: d.regularMarketChange ?? 0,
         changePercent: d.regularMarketChangePercent ?? 0,
@@ -1612,9 +1445,7 @@ export async function getMarketBriefData(): Promise<MarketBriefData> {
     await Promise.all(
       SP500_TOP_50.slice(0, 20).map(async (symbol) => {
         try {
-          const result = await yahooFinance.quoteSummary(symbol, {
-            modules: ['calendarEvents', 'price'],
-          });
+          const result = await getQuoteSummary(symbol, ['calendarEvents', 'price']);
 
           const calendar = result.calendarEvents;
           const price = result.price;
@@ -1625,7 +1456,7 @@ export async function getMarketBriefData(): Promise<MarketBriefData> {
               if (earningsDate >= now && earningsDate <= oneWeekFromNow) {
                 upcomingEarnings.push({
                   symbol,
-                  name: price?.shortName ?? symbol,
+                  name: price?.longName ?? price?.shortName ?? symbol,
                   date: earningsDate,
                   estimate: calendar.earnings.earningsAverage ?? null,
                   marketCap: price?.marketCap ?? null,
@@ -1648,32 +1479,14 @@ export async function getMarketBriefData(): Promise<MarketBriefData> {
       sectors,
       gainers,
       losers,
-      breadth: { advancing, declining, unchanged },
+      breadth: { advancing, declining, unchanged, total: allMovers.length },
       topNews: newsData.slice(0, 8),
       upcomingEarnings: upcomingEarnings.slice(0, 6),
     };
 
     setCache(cacheKey, briefData, CACHE_TTL.marketOverview);
     return briefData;
-  } catch (error) {
-    // Return minimal data on error
-    return {
-      asOfDate: new Date(),
-      indices: [],
-      indicators: {
-        vix: null,
-        treasury10Y: null,
-        dollarIndex: null,
-        gold: null,
-        oil: null,
-        bitcoin: null,
-      },
-      sectors: [],
-      gainers: [],
-      losers: [],
-      breadth: { advancing: 0, declining: 0, unchanged: 0 },
-      topNews: [],
-      upcomingEarnings: [],
-    };
+  } catch {
+    throw new Error(MARKET_OUTAGE);
   }
 }

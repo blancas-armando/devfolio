@@ -8,31 +8,19 @@
 import React from 'react';
 import { Box as InkBox, Text } from 'ink';
 import type { HistoricalAnalysis, HistoricalMetric } from '../../services/history.js';
-import { getMetricLabel } from '../../services/history.js';
 import { Panel, PanelRow, Section } from '../../components/core/Panel/index.js';
 import { palette, semantic } from '../../design/tokens.js';
 import { generateSparkline } from '../../design/symbols.js';
+import { ReturnsGrid } from '../../components/data/ReturnsGrid.js';
+import { formatLargeMoney, formatMoney } from '../../utils/format.js';
 
 export interface HistoryViewProps {
   analysis: HistoricalAnalysis;
 }
 
-// Format large numbers
-function formatNum(num: number | null): string {
-  if (num === null) return '-';
-  const absNum = Math.abs(num);
-  const sign = num < 0 ? '-' : '';
-  if (absNum >= 1e12) return `${sign}$${(absNum / 1e12).toFixed(1)}T`;
-  if (absNum >= 1e9) return `${sign}$${(absNum / 1e9).toFixed(1)}B`;
-  if (absNum >= 1e6) return `${sign}$${(absNum / 1e6).toFixed(0)}M`;
-  return `${sign}$${absNum.toFixed(0)}`;
-}
-
 // Format percentage
-function formatPct(num: number | null, showSign = true): string {
-  if (num === null) return '-';
-  const sign = showSign && num >= 0 ? '+' : '';
-  return `${sign}${num.toFixed(1)}%`;
+function formatPct(num: number | null): string {
+  return num === null ? '-' : `${num.toFixed(1)}%`;
 }
 
 // Generate sparkline from historical metrics (reversed to show oldest -> newest)
@@ -49,14 +37,16 @@ function metricSparkline(metrics: HistoricalMetric[]): string {
 function MetricTrendRow({
   label,
   metrics,
-  formatter = formatNum,
+  formatter,
   growthRate,
 }: {
   label: string;
   metrics: HistoricalMetric[];
-  formatter?: (n: number | null) => string;
+  formatter: (n: number | null) => string;
   growthRate?: number | null;
-}): React.ReactElement {
+}): React.ReactElement | null {
+  if (metrics.every(m => m.value === null)) return null;
+
   const sparkline = metricSparkline(metrics);
   const current = metrics[0]?.value ?? null;
   const oldest = metrics[metrics.length - 1]?.value ?? null;
@@ -87,8 +77,15 @@ function MetricTrendRow({
 
 export function HistoryView({ analysis }: HistoryViewProps): React.ReactElement {
   const isQuarterly = analysis.period === 'quarterly';
-  const periodLabel = isQuarterly ? '8 Quarters' : '5 Years';
-  const periodShort = isQuarterly ? '8Q' : '5Y';
+  const formatStatement = (value: number | null): string => value === null ? '-' : formatLargeMoney(value, analysis.financialCurrency);
+  const formatEps = (value: number | null): string => value === null ? '-' : formatMoney(value, analysis.financialCurrency);
+  const formatPrice = (value: number | null): string => value === null ? '-' : formatMoney(value, analysis.currency);
+
+  // Yahoo often has fewer periods than asked for, so say how many there really are
+  const periodCount = (...histories: HistoricalMetric[][]): string => {
+    const count = Math.max(...histories.map(history => history.filter(metric => metric.value !== null).length));
+    return `${count} ${isQuarterly ? 'quarter' : 'year'}${count === 1 ? '' : 's'}`;
+  };
 
   const items = [
     { label: '1M', value: analysis.returns.oneMonth },
@@ -108,7 +105,7 @@ export function HistoryView({ analysis }: HistoryViewProps): React.ReactElement 
         <Text color={palette.text}>{analysis.name}</Text>
       </PanelRow>
       <PanelRow>
-        <Text color={palette.textTertiary}>Historical Analysis ({periodLabel})</Text>
+        <Text color={palette.textTertiary}>Historical Analysis ({isQuarterly ? 'Quarterly' : 'Annual'})</Text>
         {isQuarterly && (
           <Text color={palette.textMuted}>  Use 'hist {analysis.symbol}' for annual</Text>
         )}
@@ -119,52 +116,18 @@ export function HistoryView({ analysis }: HistoryViewProps): React.ReactElement 
 
       {/* Performance Returns */}
       <Section title="Performance">
-        <PanelRow>
-          {items.slice(0, 4).map(item => (
-            <InkBox key={item.label} width={12}>
-              <Text color={palette.textTertiary}>{item.label}</Text>
-            </InkBox>
-          ))}
-        </PanelRow>
-        <PanelRow>
-          {items.slice(0, 4).map(item => (
-            <InkBox key={item.label} width={12}>
-              <Text color={item.value !== null && item.value >= 0 ? semantic.positive : semantic.negative}>
-                {formatPct(item.value)}
-              </Text>
-            </InkBox>
-          ))}
-        </PanelRow>
-        <PanelRow><Text> </Text></PanelRow>
-        <PanelRow>
-          {items.slice(4).map(item => (
-            <InkBox key={item.label} width={12}>
-              <Text color={palette.textTertiary}>{item.label}</Text>
-            </InkBox>
-          ))}
-        </PanelRow>
-        <PanelRow>
-          {items.slice(4).map(item => (
-            <InkBox key={item.label} width={12}>
-              <Text color={item.value !== null && item.value >= 0 ? semantic.positive : semantic.negative}>
-                {formatPct(item.value)}
-              </Text>
-            </InkBox>
-          ))}
-        </PanelRow>
+        <ReturnsGrid items={items} />
       </Section>
 
       {/* Price Milestones */}
       <Section title="Price Milestones">
         <PanelRow>
           <InkBox width={20}>
-            <Text color={palette.textTertiary}>All-Time High</Text>
+            <Text color={palette.textTertiary}>10Y High (close)</Text>
           </InkBox>
           <InkBox width={15}>
             <Text color={palette.text}>
-              {analysis.priceMilestones.allTimeHigh !== null
-                ? `$${analysis.priceMilestones.allTimeHigh.toFixed(2)}`
-                : '-'}
+              {formatPrice(analysis.priceMilestones.allTimeHigh)}
             </Text>
           </InkBox>
           <Text color={palette.textMuted}>
@@ -175,13 +138,11 @@ export function HistoryView({ analysis }: HistoryViewProps): React.ReactElement 
         </PanelRow>
         <PanelRow>
           <InkBox width={20}>
-            <Text color={palette.textTertiary}>All-Time Low</Text>
+            <Text color={palette.textTertiary}>10Y Low (close)</Text>
           </InkBox>
           <InkBox width={15}>
             <Text color={palette.text}>
-              {analysis.priceMilestones.allTimeLow !== null
-                ? `$${analysis.priceMilestones.allTimeLow.toFixed(2)}`
-                : '-'}
+              {formatPrice(analysis.priceMilestones.allTimeLow)}
             </Text>
           </InkBox>
           <Text color={palette.textMuted}>
@@ -196,35 +157,35 @@ export function HistoryView({ analysis }: HistoryViewProps): React.ReactElement 
           </InkBox>
           <Text color={palette.text}>
             {analysis.priceMilestones.fiftyTwoWeekLow !== null && analysis.priceMilestones.fiftyTwoWeekHigh !== null
-              ? `$${analysis.priceMilestones.fiftyTwoWeekLow.toFixed(2)} - $${analysis.priceMilestones.fiftyTwoWeekHigh.toFixed(2)}`
+              ? `${formatPrice(analysis.priceMilestones.fiftyTwoWeekLow)} - ${formatPrice(analysis.priceMilestones.fiftyTwoWeekHigh)}`
               : '-'}
           </Text>
         </PanelRow>
       </Section>
 
       {/* Financial Trends */}
-      <Section title={`Financial Trends (${periodShort})`}>
+      <Section title={`Financial Trends (${periodCount(analysis.revenueHistory, analysis.epsHistory, analysis.fcfHistory)})`}>
         <PanelRow>
           <InkBox width={18}><Text color={palette.textTertiary}>Metric</Text></InkBox>
           <InkBox width={12}><Text color={palette.textTertiary}>Latest</Text></InkBox>
           <InkBox width={12}><Text color={palette.textTertiary}>Trend</Text></InkBox>
-          <InkBox width={12}><Text color={palette.textTertiary}>{isQuarterly ? 'QoQ' : 'CAGR'}</Text></InkBox>
+          <InkBox width={12}><Text color={palette.textTertiary}>CAGR</Text></InkBox>
         </PanelRow>
-        <MetricTrendRow label="Revenue" metrics={analysis.revenueHistory} growthRate={analysis.revenueGrowthRate} />
-        <MetricTrendRow label="EPS" metrics={analysis.epsHistory} formatter={(n) => n !== null ? `$${n.toFixed(2)}` : '-'} growthRate={analysis.epsGrowthRate} />
-        <MetricTrendRow label="Free Cash Flow" metrics={analysis.fcfHistory} />
+        <MetricTrendRow label="Revenue" metrics={analysis.revenueHistory} formatter={formatStatement} growthRate={analysis.revenueGrowthRate} />
+        <MetricTrendRow label="EPS" metrics={analysis.epsHistory} formatter={formatEps} growthRate={analysis.epsGrowthRate} />
+        <MetricTrendRow label="Free Cash Flow" metrics={analysis.fcfHistory} formatter={formatStatement} />
       </Section>
 
       {/* Margin Trends */}
-      <Section title={`Margin Trends (${periodShort})`}>
+      <Section title={`Margin Trends (${periodCount(analysis.grossMarginHistory, analysis.operatingMarginHistory, analysis.netMarginHistory)})`}>
         <PanelRow>
           <InkBox width={18}><Text color={palette.textTertiary}>Margin</Text></InkBox>
           <InkBox width={12}><Text color={palette.textTertiary}>Latest</Text></InkBox>
           <InkBox width={12}><Text color={palette.textTertiary}>Trend</Text></InkBox>
         </PanelRow>
-        <MetricTrendRow label="Gross Margin" metrics={analysis.grossMarginHistory} formatter={(n) => formatPct(n, false)} />
-        <MetricTrendRow label="Operating Margin" metrics={analysis.operatingMarginHistory} formatter={(n) => formatPct(n, false)} />
-        <MetricTrendRow label="Net Margin" metrics={analysis.netMarginHistory} formatter={(n) => formatPct(n, false)} />
+        <MetricTrendRow label="Gross Margin" metrics={analysis.grossMarginHistory} formatter={formatPct} />
+        <MetricTrendRow label="Operating Margin" metrics={analysis.operatingMarginHistory} formatter={formatPct} />
+        <MetricTrendRow label="Net Margin" metrics={analysis.netMarginHistory} formatter={formatPct} />
       </Section>
 
       {/* Valuation */}

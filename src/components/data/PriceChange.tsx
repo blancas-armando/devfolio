@@ -9,6 +9,7 @@ import React from 'react';
 import { Box as InkBox, Text } from 'ink';
 import { palette, semantic } from '../../design/tokens.js';
 import { arrows, getPriceArrow } from '../../design/symbols.js';
+import { formatMoney } from '../../utils/format.js';
 
 export interface PriceChangeProps {
   /** Change value (can be percent or absolute) */
@@ -63,6 +64,7 @@ export interface PriceWithChangeProps {
   price: number;
   change: number;
   changePercent: number;
+  /** Currency code, such as USD or GBp */
   currency?: string;
   showAbsoluteChange?: boolean;
   showArrow?: boolean;
@@ -72,7 +74,7 @@ export function PriceWithChange({
   price,
   change,
   changePercent,
-  currency = '$',
+  currency = 'USD',
   showAbsoluteChange = false,
   showArrow = true,
 }: PriceWithChangeProps): React.ReactElement {
@@ -80,14 +82,14 @@ export function PriceWithChange({
 
   return (
     <InkBox>
-      <Text color={palette.text} bold>{currency}{price.toFixed(2)}</Text>
+      <Text color={palette.text} bold>{formatMoney(price, currency)}</Text>
       <Text>  </Text>
       <PriceChange value={changePercent} showArrow={showArrow} />
       {showAbsoluteChange && (
         <>
           <Text>  </Text>
           <Text color={color}>
-            ({change >= 0 ? '+' : ''}{currency}{Math.abs(change).toFixed(2)})
+            ({change >= 0 ? '+' : ''}{formatMoney(change, currency)})
           </Text>
         </>
       )}

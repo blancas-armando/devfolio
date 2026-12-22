@@ -9,6 +9,7 @@ import { Box as InkBox, Text } from 'ink';
 import asciichart from 'asciichart';
 import { palette, semantic } from '../../design/tokens.js';
 import { generateSparkline } from '../../design/symbols.js';
+import { samplePoints } from './samplePoints.js';
 
 export interface ChartProps {
   /** Data points */
@@ -48,12 +49,7 @@ export function Chart({
   const trend = data[data.length - 1] - data[0];
   const chartColor = color ?? (trend >= 0 ? semantic.gain : semantic.loss);
 
-  // Sample data if width specified and data is longer
-  let chartData = data;
-  if (width && data.length > width) {
-    const step = Math.floor(data.length / width);
-    chartData = data.filter((_, i) => i % step === 0).slice(0, width);
-  }
+  const chartData = width ? samplePoints(data, width) : data;
 
   // Generate ASCII chart
   const chart = asciichart.plot(chartData, {
@@ -111,50 +107,6 @@ export function Sparkline({
   );
 }
 
-// Chart with price range info
-export interface PriceChartProps extends ChartProps {
-  /** Current price */
-  currentPrice?: number;
-  /** 52-week high */
-  high52w?: number;
-  /** 52-week low */
-  low52w?: number;
-}
-
-export function PriceChart({
-  currentPrice,
-  high52w,
-  low52w,
-  ...chartProps
-}: PriceChartProps): React.ReactElement {
-  return (
-    <InkBox flexDirection="column">
-      <Chart {...chartProps} />
-
-      {/* Price range info */}
-      {(high52w !== undefined || low52w !== undefined) && (
-        <InkBox marginTop={1} justifyContent="space-between">
-          {low52w !== undefined && (
-            <Text color={palette.textTertiary}>
-              52W Low: <Text color={palette.text}>${low52w.toFixed(2)}</Text>
-            </Text>
-          )}
-          {currentPrice !== undefined && (
-            <Text color={palette.textSecondary}>
-              Current: <Text color={palette.text} bold>${currentPrice.toFixed(2)}</Text>
-            </Text>
-          )}
-          {high52w !== undefined && (
-            <Text color={palette.textTertiary}>
-              52W High: <Text color={palette.text}>${high52w.toFixed(2)}</Text>
-            </Text>
-          )}
-        </InkBox>
-      )}
-    </InkBox>
-  );
-}
-
 // Mini chart in a row (for tables)
 export interface InlineChartProps {
   data: number[];
@@ -169,12 +121,8 @@ export function InlineChart({
     return <Text color={palette.textMuted}>{'-'.repeat(width)}</Text>;
   }
 
-  // Sample data to fit width
-  const step = Math.max(1, Math.floor(data.length / width));
-  const sampled = data.filter((_, i) => i % step === 0).slice(0, width);
-
   const trend = data[data.length - 1] - data[0];
   const color = trend >= 0 ? semantic.gain : semantic.loss;
 
-  return <Text color={color}>{generateSparkline(sampled)}</Text>;
+  return <Text color={color}>{generateSparkline(samplePoints(data, width))}</Text>;
 }

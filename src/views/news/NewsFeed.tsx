@@ -7,9 +7,11 @@
 import React from 'react';
 import { Box as InkBox, Text } from 'ink';
 import type { NewsArticle } from '../../services/market.js';
+import { WrappedText } from '../../components/output/WrappedText.js';
 import { Panel, PanelRow, Section } from '../../components/core/Panel/index.js';
 import { palette, semantic } from '../../design/tokens.js';
 import { symbols } from '../../design/symbols.js';
+import { stripControlCodes } from '../../utils/html.js';
 import { analyzeSentiment, getSentimentIndicator } from '../../utils/sentiment.js';
 
 export interface NewsFeedProps {
@@ -53,29 +55,25 @@ function NewsArticleRow({
       ? semantic.negative
       : palette.textTertiary;
 
-  // Truncate title
-  const maxTitleLen = 58;
-  const truncTitle = article.title.length > maxTitleLen
-    ? article.title.slice(0, maxTitleLen - 3) + '...'
-    : article.title;
-
   const symbolsStr = article.symbols.slice(0, 3).join(', ');
 
   return (
     <>
       {/* Title line */}
       <PanelRow>
-        <Text color={palette.info}>[{index + 1}]</Text>
-        <Text> </Text>
-        <Text color={sentimentColor}>{sentimentIndicator}</Text>
-        <Text> </Text>
-        <Text color={palette.text}>{truncTitle}</Text>
+        <InkBox width={7} flexShrink={0}>
+          <Text color={palette.info}>
+            {`[${index + 1}]`.padEnd(5)}
+            <Text color={sentimentColor}>{sentimentIndicator}</Text>
+          </Text>
+        </InkBox>
+        <WrappedText text={article.title} />
       </PanelRow>
 
       {/* Meta line */}
       <PanelRow>
-        <InkBox marginLeft={4}>
-          <Text color={palette.textTertiary}>{article.publisher}</Text>
+        <InkBox marginLeft={7}>
+          <Text color={palette.textTertiary}>{stripControlCodes(article.publisher)}</Text>
           <Text color={palette.textTertiary}> {symbols.bullet} </Text>
           <Text color={palette.textTertiary}>{timeAgo}</Text>
           {symbolsStr && (

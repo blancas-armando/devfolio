@@ -11,88 +11,90 @@ import type { ETFProfile } from '../../types/index.js';
 import { Panel, PanelRow, Section } from '../../components/core/Panel/index.js';
 import { palette, semantic } from '../../design/tokens.js';
 import { symbols } from '../../design/symbols.js';
+import { formatChange, formatLargeMoney, formatMoney, majorCurrency, truncate } from '../../utils/format.js';
+import { findBest } from '../stock/StockComparison.js';
 
 export interface ETFComparisonProps {
   etfs: ETFProfile[];
 }
 
-// Format large numbers compactly
-function formatCompact(num: number | null): string {
-  if (num === null) return '--';
-  if (num >= 1e12) return `${(num / 1e12).toFixed(1)}T`;
-  if (num >= 1e9) return `${(num / 1e9).toFixed(1)}B`;
-  if (num >= 1e6) return `${(num / 1e6).toFixed(0)}M`;
-  return num.toLocaleString();
-}
+const PANEL_WIDTH = 78;
+const LABEL_WIDTH = 18;
+const NO_VALUE = '--';
 
-// Format percent
-function formatPct(num: number | null, decimals: number = 1): string {
-  if (num === null) return '--';
-  return `${num.toFixed(decimals)}%`;
-}
-
-// Format currency
-function formatPrice(num: number): string {
-  return `$${num.toFixed(2)}`;
-}
-
-// Comparison row
-function CompRow({ label, values, format, highlightBest, etfCount }: {
+type RowProps = {
   label: string;
-  values: (string | number | null)[];
-  format?: 'price' | 'pct' | 'pct2' | 'compact' | 'raw';
-  highlightBest?: 'high' | 'low';
-  etfCount: number;
+  etfs: ETFProfile[];
+  value: (etf: ETFProfile) => number | null;
+};
+
+function Row({ label, etfs, cell }: {
+  label: string;
+  etfs: ETFProfile[];
+  cell: (etf: ETFProfile) => React.ReactElement;
 }): React.ReactElement {
-  const labelWidth = 16;
-  const colWidth = Math.floor((72 - labelWidth) / Math.max(etfCount, 1));
-
-  const formatValue = (val: string | number | null): string => {
-    if (val === null) return '--';
-    if (typeof val === 'string') return val;
-    switch (format) {
-      case 'price': return formatPrice(val);
-      case 'pct': return formatPct(val, 1);
-      case 'pct2': return formatPct(val, 2);
-      case 'compact': return formatCompact(val);
-      default: return String(val);
-    }
-  };
-
-  // Find best value for highlighting
-  let bestIndex = -1;
-  if (highlightBest) {
-    const nums = values.map(v => typeof v === 'number' ? v : null);
-    const validNums = nums.filter((n): n is number => n !== null);
-    if (validNums.length > 0) {
-      const best = highlightBest === 'high' ? Math.max(...validNums) : Math.min(...validNums);
-      bestIndex = nums.indexOf(best);
-    }
-  }
-
+  const columnWidth = Math.floor((PANEL_WIDTH - 4 - LABEL_WIDTH) / etfs.length);
   return (
     <PanelRow>
-      <InkBox width={labelWidth}>
+      <InkBox width={LABEL_WIDTH}>
         <Text color={palette.textTertiary}>{label}</Text>
       </InkBox>
-      {values.map((val, i) => (
-        <InkBox key={i} width={colWidth}>
-          <Text color={i === bestIndex ? palette.accent : palette.text}>
-            {formatValue(val)}
-          </Text>
-        </InkBox>
+      {etfs.map(etf => (
+        <InkBox key={etf.symbol} width={columnWidth} paddingRight={1}>{cell(etf)}</InkBox>
       ))}
     </PanelRow>
   );
 }
 
-export function ETFComparisonView({ etfs }: ETFComparisonProps): React.ReactElement {
-  const labelWidth = 16;
-  const colWidth = Math.floor((72 - labelWidth) / Math.max(etfs.length, 1));
+function TextRow({ label, etfs, text }: {
+  label: string;
+  etfs: ETFProfile[];
+  text: (etf: ETFProfile) => string;
+}): React.ReactElement {
+  return (
+    <Row label={label} etfs={etfs} cell={etf => (
+      <Text color={palette.textSecondary} wrap="truncate-end">{text(etf)}</Text>
+    )} />
+  );
+}
 
+// A row of numbers, with a star on every fund that shows the best one
+function NumberRow({ label, etfs, value, format, best }: RowProps & {
+  format: (value: number) => string;
+  best?: 'highest' | 'lowest';
+}): React.ReactElement {
+  const bestValue = best ? findBest(etfs.map(value), best) : null;
+
+  return (
+    <Row label={label} etfs={etfs} cell={(etf) => {
+      const number = value(etf);
+      if (number === null) return <Text color={palette.textTertiary}>{NO_VALUE}</Text>;
+      const text = format(number);
+      const isBest = bestValue !== null && text === format(bestValue);
+      return <Text color={isBest ? palette.accent : palette.text}>{text}{isBest ? ` ${symbols.star}` : ''}</Text>;
+    }} />
+  );
+}
+
+// A row of gains and losses
+function ReturnRow({ label, etfs, value }: RowProps): React.ReactElement {
+  return (
+    <Row label={label} etfs={etfs} cell={(etf) => {
+      const percent = value(etf);
+      if (percent === null) return <Text color={palette.textTertiary}>{NO_VALUE}</Text>;
+      return <Text color={percent >= 0 ? semantic.positive : semantic.negative}>{formatChange(percent, 2)}</Text>;
+    }} />
+  );
+}
+
+const formatPercent = (value: number): string => `${value.toFixed(1)}%`;
+const formatPrecisePercent = (value: number): string => `${value.toFixed(2)}%`;
+const formatRatio = (value: number): string => value.toFixed(2);
+
+export function ETFComparisonView({ etfs }: ETFComparisonProps): React.ReactElement {
   if (etfs.length === 0) {
     return (
-      <Panel width={78} title="ETF Comparison">
+      <Panel width={PANEL_WIDTH} title="ETF Comparison">
         <PanelRow>
           <Text color={palette.textTertiary}>No ETFs to compare</Text>
         </PanelRow>
@@ -103,185 +105,66 @@ export function ETFComparisonView({ etfs }: ETFComparisonProps): React.ReactElem
   // Get union of all sector names
   const allSectors = new Set<string>();
   etfs.forEach(e => Object.keys(e.sectorWeights).forEach(s => allSectors.add(s)));
-  const sectorList = Array.from(allSectors).slice(0, 6);
+  const heaviest = (sector: string) => Math.max(...etfs.map(e => e.sectorWeights[sector] ?? 0));
+  const sectorList = Array.from(allSectors).sort((a, b) => heaviest(b) - heaviest(a)).slice(0, 6);
 
   return (
-    <Panel width={78} title="ETF Comparison">
-      {/* Symbol row */}
-      <PanelRow>
-        <InkBox width={labelWidth}>
-          <Text color={palette.textTertiary}>Symbol</Text>
-        </InkBox>
-        {etfs.map((e) => (
-          <InkBox key={e.symbol} width={colWidth}>
-            <Text bold color={palette.text}>{e.symbol}</Text>
-          </InkBox>
-        ))}
-      </PanelRow>
+    <Panel width={PANEL_WIDTH} title="ETF Comparison">
+      <Row label="Symbol" etfs={etfs} cell={etf => <Text bold color={palette.text}>{etf.symbol}</Text>} />
+      <Row label="Price" etfs={etfs} cell={etf => <Text color={palette.text}>{formatMoney(etf.price, etf.currency)}</Text>} />
+      <ReturnRow label="Today" etfs={etfs} value={etf => etf.changePercent} />
+      <TextRow label="Name" etfs={etfs} text={etf => etf.name} />
+      <TextRow label="Category" etfs={etfs} text={etf => etf.category ?? NO_VALUE} />
 
-      {/* Names */}
-      <PanelRow>
-        <InkBox width={labelWidth}>
-          <Text color={palette.textTertiary}>Name</Text>
-        </InkBox>
-        {etfs.map((e) => (
-          <InkBox key={e.symbol} width={colWidth}>
-            <Text color={palette.textSecondary}>
-              {e.name.length > colWidth - 2 ? e.name.substring(0, colWidth - 4) + '..' : e.name}
-            </Text>
-          </InkBox>
-        ))}
-      </PanelRow>
-
-      {/* Category */}
-      <PanelRow>
-        <InkBox width={labelWidth}>
-          <Text color={palette.textTertiary}>Category</Text>
-        </InkBox>
-        {etfs.map((e) => (
-          <InkBox key={e.symbol} width={colWidth}>
-            <Text color={palette.textSecondary}>
-              {(e.category ?? '--').length > colWidth - 2 ? (e.category ?? '--').substring(0, colWidth - 4) + '..' : (e.category ?? '--')}
-            </Text>
-          </InkBox>
-        ))}
-      </PanelRow>
-
-      {/* Price & Change */}
-      <Section title="Price">
-        <CompRow label="Price" values={etfs.map(e => e.price)} format="price" etfCount={etfs.length} />
-        <PanelRow>
-          <InkBox width={labelWidth}>
-            <Text color={palette.textTertiary}>Change</Text>
-          </InkBox>
-          {etfs.map((e) => (
-            <InkBox key={e.symbol} width={colWidth}>
-              <Text color={e.changePercent >= 0 ? semantic.positive : semantic.negative}>
-                {e.changePercent >= 0 ? symbols.arrowUp : symbols.arrowDown} {e.changePercent >= 0 ? '+' : ''}{e.changePercent.toFixed(2)}%
-              </Text>
-            </InkBox>
-          ))}
-        </PanelRow>
-      </Section>
-
-      {/* Key Metrics */}
       <Section title="Key Metrics">
-        <CompRow label="Expense Ratio" values={etfs.map(e => e.expenseRatio)} format="pct2" highlightBest="low" etfCount={etfs.length} />
-        <CompRow label="Dividend Yield" values={etfs.map(e => e.yield)} format="pct2" highlightBest="high" etfCount={etfs.length} />
-        <CompRow label="AUM" values={etfs.map(e => e.totalAssets)} format="compact" highlightBest="high" etfCount={etfs.length} />
-        <CompRow label="Holdings" values={etfs.map(e => e.holdingsCount)} format="raw" etfCount={etfs.length} />
+        <NumberRow label="Expense Ratio" etfs={etfs} value={etf => etf.expenseRatio} format={formatPrecisePercent} best="lowest" />
+        <NumberRow label="Dividend Yield" etfs={etfs} value={etf => etf.yield} format={formatPrecisePercent} best="highest" />
+        <TextRow label="Fund Size" etfs={etfs} text={etf => formatLargeMoney(etf.totalAssets, majorCurrency(etf.currency))} />
       </Section>
 
-      {/* Performance */}
-      <Section title="Performance">
-        <PanelRow>
-          <InkBox width={labelWidth}>
-            <Text color={palette.textTertiary}>YTD</Text>
-          </InkBox>
-          {etfs.map((e) => (
-            <InkBox key={e.symbol} width={colWidth}>
-              <Text color={e.ytdReturn !== null ? (e.ytdReturn >= 0 ? semantic.positive : semantic.negative) : palette.textTertiary}>
-                {e.ytdReturn !== null ? `${e.ytdReturn >= 0 ? '+' : ''}${e.ytdReturn.toFixed(1)}%` : '--'}
-              </Text>
-            </InkBox>
-          ))}
-        </PanelRow>
-        <PanelRow>
-          <InkBox width={labelWidth}>
-            <Text color={palette.textTertiary}>1 Year</Text>
-          </InkBox>
-          {etfs.map((e) => (
-            <InkBox key={e.symbol} width={colWidth}>
-              <Text color={e.oneYearReturn !== null ? (e.oneYearReturn >= 0 ? semantic.positive : semantic.negative) : palette.textTertiary}>
-                {e.oneYearReturn !== null ? `${e.oneYearReturn >= 0 ? '+' : ''}${e.oneYearReturn.toFixed(1)}%` : '--'}
-              </Text>
-            </InkBox>
-          ))}
-        </PanelRow>
-        <PanelRow>
-          <InkBox width={labelWidth}>
-            <Text color={palette.textTertiary}>3 Year</Text>
-          </InkBox>
-          {etfs.map((e) => (
-            <InkBox key={e.symbol} width={colWidth}>
-              <Text color={e.threeYearReturn !== null ? (e.threeYearReturn >= 0 ? semantic.positive : semantic.negative) : palette.textTertiary}>
-                {e.threeYearReturn !== null ? `${e.threeYearReturn >= 0 ? '+' : ''}${e.threeYearReturn.toFixed(1)}%` : '--'}
-              </Text>
-            </InkBox>
-          ))}
-        </PanelRow>
-        <PanelRow>
-          <InkBox width={labelWidth}>
-            <Text color={palette.textTertiary}>5 Year</Text>
-          </InkBox>
-          {etfs.map((e) => (
-            <InkBox key={e.symbol} width={colWidth}>
-              <Text color={e.fiveYearReturn !== null ? (e.fiveYearReturn >= 0 ? semantic.positive : semantic.negative) : palette.textTertiary}>
-                {e.fiveYearReturn !== null ? `${e.fiveYearReturn >= 0 ? '+' : ''}${e.fiveYearReturn.toFixed(1)}%` : '--'}
-              </Text>
-            </InkBox>
-          ))}
-        </PanelRow>
+      <Section title="Performance (dividends included)">
+        <ReturnRow label="YTD" etfs={etfs} value={etf => etf.ytdReturn} />
+        <ReturnRow label="1 Year" etfs={etfs} value={etf => etf.oneYearReturn} />
+        <ReturnRow label="3 Years, a year" etfs={etfs} value={etf => etf.threeYearReturn} />
+        <ReturnRow label="5 Years, a year" etfs={etfs} value={etf => etf.fiveYearReturn} />
       </Section>
 
-      {/* Risk */}
-      <Section title="Risk">
-        <CompRow label="Beta" values={etfs.map(e => e.beta)} format="raw" etfCount={etfs.length} />
-        <CompRow label="Sharpe Ratio" values={etfs.map(e => e.sharpeRatio)} format="raw" highlightBest="high" etfCount={etfs.length} />
+      <Section title="Risk (5 years)">
+        <NumberRow label="Beta" etfs={etfs} value={etf => etf.beta} format={formatRatio} />
+        <NumberRow label="Sharpe Ratio" etfs={etfs} value={etf => etf.sharpeRatio} format={formatRatio} best="highest" />
       </Section>
 
-      {/* Asset Allocation */}
       <Section title="Asset Allocation">
-        <CompRow label="Stocks" values={etfs.map(e => e.stockPosition)} format="pct" etfCount={etfs.length} />
-        <CompRow label="Bonds" values={etfs.map(e => e.bondPosition)} format="pct" etfCount={etfs.length} />
-        <CompRow label="Cash" values={etfs.map(e => e.cashPosition)} format="pct" etfCount={etfs.length} />
+        <NumberRow label="Stocks" etfs={etfs} value={etf => etf.stockPosition} format={formatPercent} />
+        <NumberRow label="Bonds" etfs={etfs} value={etf => etf.bondPosition} format={formatPercent} />
+        <NumberRow label="Cash" etfs={etfs} value={etf => etf.cashPosition} format={formatPercent} />
       </Section>
 
-      {/* Sector Weights */}
       {sectorList.length > 0 && (
         <Section title="Top Sectors">
-          {sectorList.map((sector) => (
-            <CompRow
+          {sectorList.map(sector => (
+            <NumberRow
               key={sector}
-              label={sector.length > 14 ? sector.substring(0, 12) + '..' : sector}
-              values={etfs.map(e => e.sectorWeights[sector] ?? null)}
-              format="pct"
-              etfCount={etfs.length}
+              label={truncate(sector, LABEL_WIDTH - 1)}
+              etfs={etfs}
+              value={etf => etf.sectorWeights[sector] ?? null}
+              format={formatPercent}
             />
           ))}
         </Section>
       )}
 
-      {/* Top Holdings */}
       <Section title="Top 3 Holdings">
-        {[0, 1, 2].map((idx) => (
-          <PanelRow key={idx}>
-            <InkBox width={labelWidth}>
-              <Text color={palette.textTertiary}>#{idx + 1}</Text>
-            </InkBox>
-            {etfs.map((e) => {
-              const holding = e.topHoldings[idx];
-              return (
-                <InkBox key={e.symbol} width={colWidth}>
-                  {holding ? (
-                    <Text color={palette.text}>
-                      {holding.symbol} <Text color={palette.textTertiary}>{holding.weight.toFixed(1)}%</Text>
-                    </Text>
-                  ) : (
-                    <Text color={palette.textTertiary}>--</Text>
-                  )}
-                </InkBox>
-              );
-            })}
-          </PanelRow>
+        {[0, 1, 2].map(rank => (
+          <TextRow key={rank} label={`#${rank + 1}`} etfs={etfs} text={({ topHoldings }) => {
+            const holding = topHoldings[rank];
+            return holding ? `${holding.symbol} ${formatPercent(holding.weight)}` : NO_VALUE;
+          }} />
         ))}
       </Section>
 
-      {/* Footer */}
       <PanelRow>
-        <Text color={palette.textTertiary}>
-          Best values highlighted {symbols.bullet} Lower expense ratios are better
-        </Text>
+        <Text color={palette.textTertiary}>{symbols.star} Best of these funds. Only stock funds have a beta.</Text>
       </PanelRow>
     </Panel>
   );

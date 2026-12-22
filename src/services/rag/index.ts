@@ -17,6 +17,7 @@ export {
 
 // Re-export search functions
 export {
+  previewAround,
   searchFTS,
   searchSection,
   compareRiskFactors,

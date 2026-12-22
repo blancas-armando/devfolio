@@ -55,16 +55,12 @@ vi.mock('./providers/coingecko.js', () => ({
     })
   ),
   getCoinDetails: vi.fn(),
-  getGlobalMarket: vi.fn(),
-  getTrendingCoins: vi.fn(),
-  searchCoins: vi.fn(),
-  getCoinHistory: vi.fn(),
+  searchCoins: vi.fn(() => Promise.resolve({ coins: [] })),
 }));
 
 import {
   getTopCryptos,
   getCryptoQuote,
-  getCryptoQuotes,
 } from './crypto.js';
 
 describe('Crypto Service', () => {
@@ -93,12 +89,11 @@ describe('Crypto Service', () => {
       expect(btc.rank).toBe(1);
     });
 
-    it('should return empty array on error', async () => {
+    it('says so when CoinGecko fails', async () => {
       const { getTopCoins } = await import('./providers/coingecko.js');
-      vi.mocked(getTopCoins).mockRejectedValueOnce(new Error('API error'));
+      vi.mocked(getTopCoins).mockRejectedValueOnce(new Error('CoinGecko API error: 429'));
 
-      const cryptos = await getTopCryptos(10);
-      expect(cryptos).toEqual([]);
+      await expect(getTopCryptos(10)).rejects.toThrow('try again in a minute');
     });
   });
 
@@ -115,25 +110,19 @@ describe('Crypto Service', () => {
 
       expect(quote).toBeNull();
     });
-  });
 
-  describe('getCryptoQuotes', () => {
-    it('should get multiple quotes', async () => {
-      const quotes = await getCryptoQuotes(['BTC', 'ETH']);
+    it('is an error, not an unknown coin, when CoinGecko fails', async () => {
+      const { getTopCoins } = await import('./providers/coingecko.js');
+      vi.mocked(getTopCoins).mockRejectedValueOnce(new Error('CoinGecko API error: 429'));
 
-      expect(quotes).toHaveLength(2);
+      await expect(getCryptoQuote('BTC')).rejects.toThrow('try again in a minute');
     });
 
-    it('should filter out unknown symbols', async () => {
-      const quotes = await getCryptoQuotes(['BTC', 'UNKNOWN', 'ETH']);
+    it('has no market value, rather than 0, for a coin outside the top 100', async () => {
+      const { getTopCoins } = await import('./providers/coingecko.js');
+      vi.mocked(getTopCoins).mockResolvedValueOnce([]);
 
-      expect(quotes).toHaveLength(2);
-    });
-
-    it('should return empty array for all unknown symbols', async () => {
-      const quotes = await getCryptoQuotes(['UNKNOWN1', 'UNKNOWN2']);
-
-      expect(quotes).toEqual([]);
+      expect(await getCryptoQuote('BTC')).toMatchObject({ price: 50000, changePercent24h: 2, marketCap: null, rank: null });
     });
   });
 

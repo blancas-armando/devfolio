@@ -1,6 +1,8 @@
 export interface Quote {
   symbol: string;
   price: number;
+  /** Currency of the price; GBp means pence */
+  currency?: string;
   change: number;
   changePercent: number;
   volume: number;
@@ -27,6 +29,10 @@ export interface Holding {
   value?: number;
   gain?: number;
   gainPercent?: number;
+  /** Currency of the price, cost, value and gains; GBp means pence */
+  currency?: string;
+  /** Money gained or lost today; left out when there is no price from today */
+  dayChange?: number;
 }
 
 export interface Portfolio {
@@ -122,6 +128,8 @@ export interface ETFProfile {
 
   // Price & Yield
   price: number;
+  /** Currency of the price; GBp means pence */
+  currency: string;
   change: number;
   changePercent: number;
   yield: number | null;
@@ -142,21 +150,23 @@ export interface ETFProfile {
   // Sector Weights
   sectorWeights: Record<string, number>;
 
-  // Performance (short-term)
+  // Performance in percent, dividends included
   oneMonthReturn: number | null;
   threeMonthReturn: number | null;
   sixMonthReturn: number | null;
-
-  // Performance (long-term)
   ytdReturn: number | null;
   oneYearReturn: number | null;
+  /** Per year */
   threeYearReturn: number | null;
+  /** Per year */
   fiveYearReturn: number | null;
 
-  // Risk (for comparisons)
+  // Risk over five years
+  /** Against the stock market, so only stock funds have one */
   beta: number | null;
   sharpeRatio: number | null;
 
   // Historical prices for charting
   historicalPrices: number[];
+  historicalData: HistoricalData[];
 }

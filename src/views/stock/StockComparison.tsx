@@ -11,94 +11,90 @@ import type { CompanyProfile } from '../../services/market.js';
 import { Panel, PanelRow, Section } from '../../components/core/Panel/index.js';
 import { palette, semantic } from '../../design/tokens.js';
 import { symbols } from '../../design/symbols.js';
+import { formatLargeMoney, formatMoney, formatPercent, majorCurrency } from '../../utils/format.js';
 
 export interface StockComparisonProps {
   stocks: CompanyProfile[];
 }
 
-// Format large numbers compactly
-function formatCompact(num: number | null): string {
-  if (num === null) return '--';
-  if (num >= 1e12) return `${(num / 1e12).toFixed(1)}T`;
-  if (num >= 1e9) return `${(num / 1e9).toFixed(1)}B`;
-  if (num >= 1e6) return `${(num / 1e6).toFixed(0)}M`;
-  return num.toLocaleString();
+const PANEL_WIDTH = 78;
+const LABEL_WIDTH = 16;
+const NO_VALUE = '--';
+
+/** Which value wins a row: a ratio of zero or less means losses or no data, so it never does */
+type Best = 'highest' | 'lowest' | 'lowestAboveZero';
+
+export function findBest(values: (number | null)[], best: Best): number | null {
+  const candidates = values.filter((value): value is number =>
+    value !== null && (best === 'highest' || value > 0 || (best === 'lowest' && value === 0)));
+  if (candidates.length < 2) return null; // Nothing to be better than
+  return best === 'highest' ? Math.max(...candidates) : Math.min(...candidates);
 }
 
-// Format percent
-function formatPct(num: number | null): string {
-  if (num === null) return '--';
-  return `${num.toFixed(1)}%`;
-}
+const formatPercentShort = (value: number): string => `${value.toFixed(1)}%`;
+const formatRatio = (value: number): string => value.toFixed(1);
 
-// Format ratio
-function formatRatio(num: number | null): string {
-  if (num === null) return '--';
-  return num.toFixed(1);
-}
-
-// Format currency
-function formatPrice(num: number): string {
-  return `$${num.toFixed(2)}`;
-}
-
-// Comparison row
-function CompRow({ label, values, format, highlightBest, stockCount }: {
+type RowProps = {
   label: string;
-  values: (string | number | null)[];
-  format?: 'price' | 'pct' | 'ratio' | 'compact' | 'raw';
-  highlightBest?: 'high' | 'low';
-  stockCount: number;
+  stocks: CompanyProfile[];
+  value: (stock: CompanyProfile) => number | null;
+};
+
+function Row({ label, stocks, cell }: {
+  label: string;
+  stocks: CompanyProfile[];
+  cell: (stock: CompanyProfile) => React.ReactElement;
 }): React.ReactElement {
-  const labelWidth = 16;
-  const colWidth = Math.floor((72 - labelWidth) / Math.max(stockCount, 1));
-
-  const formatValue = (val: string | number | null): string => {
-    if (val === null) return '--';
-    if (typeof val === 'string') return val;
-    switch (format) {
-      case 'price': return formatPrice(val);
-      case 'pct': return formatPct(val);
-      case 'ratio': return formatRatio(val);
-      case 'compact': return formatCompact(val);
-      default: return String(val);
-    }
-  };
-
-  // Find best value for highlighting
-  let bestIndex = -1;
-  if (highlightBest) {
-    const nums = values.map(v => typeof v === 'number' ? v : null);
-    const validNums = nums.filter((n): n is number => n !== null);
-    if (validNums.length > 0) {
-      const best = highlightBest === 'high' ? Math.max(...validNums) : Math.min(...validNums);
-      bestIndex = nums.indexOf(best);
-    }
-  }
-
+  const columnWidth = Math.floor((PANEL_WIDTH - 4 - LABEL_WIDTH) / stocks.length);
   return (
     <PanelRow>
-      <InkBox width={labelWidth}>
+      <InkBox width={LABEL_WIDTH}>
         <Text color={palette.textTertiary}>{label}</Text>
       </InkBox>
-      {values.map((val, i) => (
-        <InkBox key={i} width={colWidth}>
-          <Text color={i === bestIndex ? palette.accent : palette.text}>
-            {formatValue(val)}
-          </Text>
-        </InkBox>
+      {stocks.map(stock => (
+        <InkBox key={stock.symbol} width={columnWidth} paddingRight={1}>{cell(stock)}</InkBox>
       ))}
     </PanelRow>
   );
 }
 
-export function StockComparisonView({ stocks }: StockComparisonProps): React.ReactElement {
-  const labelWidth = 16;
-  const colWidth = Math.floor((72 - labelWidth) / Math.max(stocks.length, 1));
+// A row of numbers, with a star on every stock that shows the best one
+function NumberRow({ label, stocks, value, format, best }: RowProps & {
+  format: (value: number, stock: CompanyProfile) => string;
+  best?: Best;
+}): React.ReactElement {
+  const show = (number: number | null, stock: CompanyProfile): string =>
+    number === null ? NO_VALUE : format(number, stock);
+  const bestValue = best ? findBest(stocks.map(value), best) : null;
 
+  return (
+    <Row label={label} stocks={stocks} cell={(stock) => {
+      const text = show(value(stock), stock);
+      const isBest = bestValue !== null && text === show(bestValue, stock);
+      return <Text color={isBest ? palette.accent : palette.text}>{text}{isBest ? ` ${symbols.star}` : ''}</Text>;
+    }} />
+  );
+}
+
+// A row of gains and losses
+function ChangeRow({ label, stocks, value }: RowProps): React.ReactElement {
+  return (
+    <Row label={label} stocks={stocks} cell={(stock) => {
+      const change = value(stock);
+      if (change === null) return <Text color={palette.textTertiary}>{NO_VALUE}</Text>;
+      return (
+        <Text color={change >= 0 ? semantic.positive : semantic.negative}>
+          {change >= 0 ? symbols.arrowUp : symbols.arrowDown} {formatPercent(change)}
+        </Text>
+      );
+    }} />
+  );
+}
+
+export function StockComparisonView({ stocks }: StockComparisonProps): React.ReactElement {
   if (stocks.length === 0) {
     return (
-      <Panel width={78} title="Stock Comparison">
+      <Panel width={PANEL_WIDTH} title="Stock Comparison">
         <PanelRow>
           <Text color={palette.textTertiary}>No stocks to compare</Text>
         </PanelRow>
@@ -106,150 +102,74 @@ export function StockComparisonView({ stocks }: StockComparisonProps): React.Rea
     );
   }
 
+  const formatPrice = (value: number, stock: CompanyProfile): string => formatMoney(value, stock.currency);
+  const formatWhole = (value: number, stock: CompanyProfile): string => formatMoney(value, majorCurrency(stock.currency));
+  const formatStatement = (value: number, stock: CompanyProfile): string => formatLargeMoney(value, stock.financialCurrency);
+
+  // Amounts in different currencies can't be ranked
+  const samePriceCurrency = new Set(stocks.map(stock => majorCurrency(stock.currency))).size === 1;
+  const sameStatementCurrency = new Set(stocks.map(stock => stock.financialCurrency)).size === 1;
+
   return (
-    <Panel width={78} title="Stock Comparison">
-      {/* Symbol row */}
-      <PanelRow>
-        <InkBox width={labelWidth}>
-          <Text color={palette.textTertiary}>Symbol</Text>
-        </InkBox>
-        {stocks.map((s) => (
-          <InkBox key={s.symbol} width={colWidth}>
-            <Text bold color={palette.text}>{s.symbol}</Text>
-          </InkBox>
-        ))}
-      </PanelRow>
+    <Panel width={PANEL_WIDTH} title="Stock Comparison">
+      <Row label="Symbol" stocks={stocks} cell={stock => <Text bold color={palette.text}>{stock.symbol}</Text>} />
+      <Row label="Name" stocks={stocks} cell={stock => <Text color={palette.textSecondary} wrap="truncate-end">{stock.name}</Text>} />
 
-      {/* Company names */}
-      <PanelRow>
-        <InkBox width={labelWidth}>
-          <Text color={palette.textTertiary}>Name</Text>
-        </InkBox>
-        {stocks.map((s) => (
-          <InkBox key={s.symbol} width={colWidth}>
-            <Text color={palette.textSecondary}>
-              {s.name.length > colWidth - 2 ? s.name.substring(0, colWidth - 4) + '..' : s.name}
-            </Text>
-          </InkBox>
-        ))}
-      </PanelRow>
-
-      {/* Price & Change */}
       <Section title="Price">
-        <CompRow label="Price" values={stocks.map(s => s.price)} format="price" stockCount={stocks.length} />
-        <PanelRow>
-          <InkBox width={labelWidth}>
-            <Text color={palette.textTertiary}>Change</Text>
-          </InkBox>
-          {stocks.map((s) => (
-            <InkBox key={s.symbol} width={colWidth}>
-              <Text color={s.changePercent >= 0 ? semantic.positive : semantic.negative}>
-                {s.changePercent >= 0 ? symbols.arrowUp : symbols.arrowDown} {s.changePercent >= 0 ? '+' : ''}{s.changePercent.toFixed(2)}%
-              </Text>
-            </InkBox>
-          ))}
-        </PanelRow>
-        <CompRow label="52W High" values={stocks.map(s => s.high52w)} format="price" stockCount={stocks.length} />
-        <CompRow label="52W Low" values={stocks.map(s => s.low52w)} format="price" stockCount={stocks.length} />
+        <NumberRow label="Price" stocks={stocks} value={s => s.price} format={formatPrice} />
+        <ChangeRow label="Change" stocks={stocks} value={s => s.changePercent} />
+        <NumberRow label="52W High" stocks={stocks} value={s => s.high52w} format={formatPrice} />
+        <NumberRow label="52W Low" stocks={stocks} value={s => s.low52w} format={formatPrice} />
       </Section>
 
-      {/* Valuation */}
       <Section title="Valuation">
-        <CompRow label="Market Cap" values={stocks.map(s => s.marketCap)} format="compact" highlightBest="high" stockCount={stocks.length} />
-        <CompRow label="P/E Ratio" values={stocks.map(s => s.peRatio)} format="ratio" highlightBest="low" stockCount={stocks.length} />
-        <CompRow label="Forward P/E" values={stocks.map(s => s.forwardPE)} format="ratio" highlightBest="low" stockCount={stocks.length} />
-        <CompRow label="PEG Ratio" values={stocks.map(s => s.pegRatio)} format="ratio" highlightBest="low" stockCount={stocks.length} />
-        <CompRow label="P/S Ratio" values={stocks.map(s => s.priceToSales)} format="ratio" highlightBest="low" stockCount={stocks.length} />
-        <CompRow label="EV/EBITDA" values={stocks.map(s => s.evToEbitda)} format="ratio" highlightBest="low" stockCount={stocks.length} />
+        <NumberRow label="Market Cap" stocks={stocks} value={s => s.marketCap} format={(value, s) => formatLargeMoney(value, s.currency)} best={samePriceCurrency ? 'highest' : undefined} />
+        <NumberRow label="P/E Ratio" stocks={stocks} value={s => s.peRatio} format={formatRatio} best="lowestAboveZero" />
+        <NumberRow label="Forward P/E" stocks={stocks} value={s => s.forwardPE} format={formatRatio} best="lowestAboveZero" />
+        <NumberRow label="PEG Ratio" stocks={stocks} value={s => s.pegRatio} format={formatRatio} best="lowestAboveZero" />
+        <NumberRow label="P/S Ratio" stocks={stocks} value={s => s.priceToSales} format={formatRatio} best="lowestAboveZero" />
+        <NumberRow label="EV/EBITDA" stocks={stocks} value={s => s.evToEbitda} format={formatRatio} best="lowestAboveZero" />
       </Section>
 
-      {/* Financials */}
       <Section title="Financials">
-        <CompRow label="Revenue" values={stocks.map(s => s.revenue)} format="compact" highlightBest="high" stockCount={stocks.length} />
-        <CompRow label="Rev Growth" values={stocks.map(s => s.revenueGrowth ? s.revenueGrowth * 100 : null)} format="pct" highlightBest="high" stockCount={stocks.length} />
-        <CompRow label="Gross Margin" values={stocks.map(s => s.grossMargin ? s.grossMargin * 100 : null)} format="pct" highlightBest="high" stockCount={stocks.length} />
-        <CompRow label="Op Margin" values={stocks.map(s => s.operatingMargin ? s.operatingMargin * 100 : null)} format="pct" highlightBest="high" stockCount={stocks.length} />
-        <CompRow label="Net Margin" values={stocks.map(s => s.profitMargin ? s.profitMargin * 100 : null)} format="pct" highlightBest="high" stockCount={stocks.length} />
-        <CompRow label="EPS" values={stocks.map(s => s.eps)} format="price" highlightBest="high" stockCount={stocks.length} />
+        <NumberRow label="Revenue" stocks={stocks} value={s => s.revenue} format={formatStatement} best={sameStatementCurrency ? 'highest' : undefined} />
+        <NumberRow label="Rev Growth" stocks={stocks} value={s => s.revenueGrowth} format={formatPercentShort} best="highest" />
+        <NumberRow label="Gross Margin" stocks={stocks} value={s => s.grossMargin} format={formatPercentShort} best="highest" />
+        <NumberRow label="Op Margin" stocks={stocks} value={s => s.operatingMargin} format={formatPercentShort} best="highest" />
+        <NumberRow label="Net Margin" stocks={stocks} value={s => s.profitMargin} format={formatPercentShort} best="highest" />
+        <NumberRow label="EPS" stocks={stocks} value={s => s.eps} format={formatWhole} />
       </Section>
 
-      {/* Balance Sheet */}
       <Section title="Balance Sheet">
-        <CompRow label="Total Cash" values={stocks.map(s => s.totalCash)} format="compact" highlightBest="high" stockCount={stocks.length} />
-        <CompRow label="Total Debt" values={stocks.map(s => s.totalDebt)} format="compact" highlightBest="low" stockCount={stocks.length} />
-        <CompRow label="Debt/Equity" values={stocks.map(s => s.debtToEquity)} format="ratio" highlightBest="low" stockCount={stocks.length} />
-        <CompRow label="Current Ratio" values={stocks.map(s => s.currentRatio)} format="ratio" highlightBest="high" stockCount={stocks.length} />
+        <NumberRow label="Total Cash" stocks={stocks} value={s => s.totalCash} format={formatStatement} best={sameStatementCurrency ? 'highest' : undefined} />
+        <NumberRow label="Total Debt" stocks={stocks} value={s => s.totalDebt} format={formatStatement} best={sameStatementCurrency ? 'lowest' : undefined} />
+        <NumberRow label="Debt/Equity" stocks={stocks} value={s => s.debtToEquity} format={formatRatio} best="lowest" />
+        <NumberRow label="Current Ratio" stocks={stocks} value={s => s.currentRatio} format={formatRatio} best="highest" />
       </Section>
 
-      {/* Dividends */}
       <Section title="Dividends">
-        <CompRow label="Div Yield" values={stocks.map(s => s.dividendYield ? s.dividendYield * 100 : null)} format="pct" highlightBest="high" stockCount={stocks.length} />
-        <CompRow label="Payout Ratio" values={stocks.map(s => s.payoutRatio ? s.payoutRatio * 100 : null)} format="pct" stockCount={stocks.length} />
+        <NumberRow label="Div Yield" stocks={stocks} value={s => s.dividendYield} format={formatPercentShort} best="highest" />
+        <NumberRow label="Payout Ratio" stocks={stocks} value={s => s.payoutRatio} format={formatPercentShort} />
       </Section>
 
-      {/* Performance */}
       <Section title="Performance">
-        <PanelRow>
-          <InkBox width={labelWidth}>
-            <Text color={palette.textTertiary}>3M Return</Text>
-          </InkBox>
-          {stocks.map((s) => (
-            <InkBox key={s.symbol} width={colWidth}>
-              <Text color={s.threeMonthReturn !== null ? (s.threeMonthReturn >= 0 ? semantic.positive : semantic.negative) : palette.textTertiary}>
-                {s.threeMonthReturn !== null ? `${s.threeMonthReturn >= 0 ? '+' : ''}${s.threeMonthReturn.toFixed(1)}%` : '--'}
-              </Text>
-            </InkBox>
-          ))}
-        </PanelRow>
-        <PanelRow>
-          <InkBox width={labelWidth}>
-            <Text color={palette.textTertiary}>YTD Return</Text>
-          </InkBox>
-          {stocks.map((s) => (
-            <InkBox key={s.symbol} width={colWidth}>
-              <Text color={s.ytdReturn !== null ? (s.ytdReturn >= 0 ? semantic.positive : semantic.negative) : palette.textTertiary}>
-                {s.ytdReturn !== null ? `${s.ytdReturn >= 0 ? '+' : ''}${s.ytdReturn.toFixed(1)}%` : '--'}
-              </Text>
-            </InkBox>
-          ))}
-        </PanelRow>
-        <CompRow label="Beta" values={stocks.map(s => s.beta)} format="ratio" stockCount={stocks.length} />
+        <ChangeRow label="3M Return" stocks={stocks} value={s => s.threeMonthReturn} />
+        <ChangeRow label="YTD Return" stocks={stocks} value={s => s.ytdReturn} />
+        <NumberRow label="Beta" stocks={stocks} value={s => s.beta} format={formatRatio} />
       </Section>
 
-      {/* Analyst Targets */}
       <Section title="Analyst View">
-        <CompRow label="Target Price" values={stocks.map(s => s.targetPrice)} format="price" stockCount={stocks.length} />
-        <PanelRow>
-          <InkBox width={labelWidth}>
-            <Text color={palette.textTertiary}>Upside</Text>
-          </InkBox>
-          {stocks.map((s) => {
-            const upside = s.targetPrice ? ((s.targetPrice - s.price) / s.price) * 100 : null;
-            return (
-              <InkBox key={s.symbol} width={colWidth}>
-                <Text color={upside !== null ? (upside >= 0 ? semantic.positive : semantic.negative) : palette.textTertiary}>
-                  {upside !== null ? `${upside >= 0 ? '+' : ''}${upside.toFixed(1)}%` : '--'}
-                </Text>
-              </InkBox>
-            );
-          })}
-        </PanelRow>
-        <PanelRow>
-          <InkBox width={labelWidth}>
-            <Text color={palette.textTertiary}>Rating</Text>
-          </InkBox>
-          {stocks.map((s) => (
-            <InkBox key={s.symbol} width={colWidth}>
-              <Text color={palette.accent}>{s.recommendationKey?.toUpperCase() ?? '--'}</Text>
-            </InkBox>
-          ))}
-        </PanelRow>
+        <NumberRow label="Target Price" stocks={stocks} value={s => s.targetPrice} format={formatPrice} />
+        <ChangeRow label="Upside" stocks={stocks} value={s => s.targetPrice ? (s.targetPrice / s.price - 1) * 100 : null} />
+        <Row label="Rating" stocks={stocks} cell={stock => (
+          <Text color={palette.accent}>{stock.recommendationKey?.replace('_', ' ').toUpperCase() ?? NO_VALUE}</Text>
+        )} />
       </Section>
 
       {/* Footer */}
       <PanelRow>
         <Text color={palette.textTertiary}>
-          Best values highlighted {symbols.bullet} Data as of {new Date().toLocaleDateString()}
+          {symbols.star} best of the group {symbols.bullet} Data as of {new Date().toLocaleDateString()}
         </Text>
       </PanelRow>
     </Panel>

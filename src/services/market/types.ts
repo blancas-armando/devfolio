@@ -21,6 +21,10 @@ export interface CompanyProfile {
 
   // Price Data
   price: number;
+  /** Currency of the price; GBp means pence */
+  currency: string;
+  /** Currency of revenue, cash flow and the balance sheet */
+  financialCurrency: string;
   change: number;
   changePercent: number;
   high52w: number | null;

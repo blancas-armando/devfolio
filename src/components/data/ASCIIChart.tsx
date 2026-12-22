@@ -9,6 +9,8 @@ import React from 'react';
 import { Box as InkBox, Text } from 'ink';
 import asciichart from 'asciichart';
 import { palette, semantic } from '../../design/tokens.js';
+import { formatMoney } from '../../utils/format.js';
+import { samplePoints } from './samplePoints.js';
 
 export interface DataPoint {
   date: Date;
@@ -28,41 +30,26 @@ export interface ASCIIChartProps {
   label?: string;
   /** Color override (auto-detects trend if not provided) */
   color?: string;
+  /** Currency of the values on the price axis */
+  currency?: string;
 }
 
 // Block characters for sparklines
 const BLOCKS = [' ', '\u2581', '\u2582', '\u2583', '\u2584', '\u2585', '\u2586', '\u2587', '\u2588'];
 
 // Format date for x-axis label
-function formatDateLabel(date: Date, isStart: boolean, isEnd: boolean, totalDays: number): string {
-  if (totalDays > 365) {
-    // Multi-year: show year
-    return date.toLocaleDateString('en-US', { year: 'numeric' });
-  } else if (totalDays > 90) {
-    // Multi-month: show month/year
-    return date.toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
-  } else if (totalDays > 30) {
-    // 1-3 months: show month/day
-    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  } else {
-    // Short range: show day
-    return date.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' });
+function formatDateLabel(date: Date, totalDays: number): string {
+  if (totalDays > 90) {
+    return date.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
   }
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
-// Sample data to fit width
-function sampleData(data: DataPoint[], targetWidth: number): DataPoint[] {
-  if (data.length <= targetWidth) return data;
-
-  const step = data.length / targetWidth;
-  const sampled: DataPoint[] = [];
-
-  for (let i = 0; i < targetWidth; i++) {
-    const idx = Math.floor(i * step);
-    sampled.push(data[idx]);
-  }
-
-  return sampled;
+/** Decimals that keep every label on the axis different: "$1.62", not "$2" five times */
+function axisDecimals(values: number[], height: number): number {
+  const step = (Math.max(...values) - Math.min(...values)) / height;
+  if (step >= 1 || step === 0) return step === 0 ? 2 : 0;
+  return Math.max(2, Math.ceil(-Math.log10(step)));
 }
 
 export function ASCIIChart({
@@ -72,6 +59,7 @@ export function ASCIIChart({
   showDateAxis = true,
   label,
   color,
+  currency = 'USD',
 }: ASCIIChartProps): React.ReactElement {
   if (data.length < 2) {
     return (
@@ -85,31 +73,28 @@ export function ASCIIChart({
   const trend = data[data.length - 1].value - data[0].value;
   const chartColor = color ?? (trend >= 0 ? semantic.gain : semantic.loss);
 
-  // Sample data to fit width
-  const chartWidth = width - 10; // Reserve space for y-axis labels
-  const sampledData = sampleData(data, chartWidth);
-  const values = sampledData.map(d => d.value);
-
-  // Calculate days span for date formatting
-  const startDate = data[0].date;
-  const endDate = data[data.length - 1].date;
-  const totalDays = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
+  const values = data.map(point => point.value);
+  const decimals = axisDecimals(values, height);
+  const formatLabel = (value: number): string => formatMoney(value, currency, decimals);
+  const labelWidth = Math.max(...values.map(value => formatLabel(value).length));
+  const axisWidth = labelWidth + 2; // A space and the axis line
+  const chartValues = samplePoints(values, width - axisWidth + 1);
 
   // Generate chart using asciichart library (clean smooth lines)
-  const chart = asciichart.plot(values, {
+  const chart = asciichart.plot(chartValues, {
     height,
-    padding: '       ', // 7 spaces for y-axis alignment
-    format: (x: number) => ('$' + x.toFixed(0)).padStart(6),
+    offset: 2, // One cell for the whole label, one for the axis line
+    format: (value: number) => formatLabel(value).padStart(labelWidth) + ' ',
   });
 
   // Generate date axis
-  const startLabel = formatDateLabel(startDate, true, false, totalDays);
-  const endLabel = formatDateLabel(endDate, false, true, totalDays);
-  const chartLines = chart.split('\n');
-  const chartLineWidth = chartLines[0]?.length ?? chartWidth;
-  const axisWidth = chartLineWidth - 7; // Subtract y-axis label space
-  const padding = Math.max(0, axisWidth - startLabel.length - endLabel.length);
-  const dateAxis = `${startLabel}${' '.repeat(padding)}${endLabel}`;
+  const startDate = data[0].date;
+  const endDate = data[data.length - 1].date;
+  const totalDays = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
+  const startLabel = formatDateLabel(startDate, totalDays);
+  const endLabel = formatDateLabel(endDate, totalDays);
+  const lineWidth = chartValues.length - 1;
+  const dateAxis = `${startLabel} ${endLabel.padStart(lineWidth - startLabel.length - 1)}`;
 
   return (
     <InkBox flexDirection="column">
@@ -125,8 +110,7 @@ export function ASCIIChart({
       {/* Date labels */}
       {showDateAxis && (
         <InkBox>
-          <Text color={palette.textMuted}>{'       '}</Text>
-          <Text color={palette.textTertiary}>{dateAxis}</Text>
+          <Text color={palette.textTertiary}>{' '.repeat(axisWidth)}{dateAxis}</Text>
         </InkBox>
       )}
     </InkBox>
@@ -152,7 +136,7 @@ export function SparklineWithDates({
   const trend = data[data.length - 1].value - data[0].value;
   const color = trend >= 0 ? semantic.gain : semantic.loss;
 
-  const sampledData = sampleData(data, width);
+  const sampledData = samplePoints(data, width);
   const values = sampledData.map(d => d.value);
   const min = Math.min(...values);
   const max = Math.max(...values);

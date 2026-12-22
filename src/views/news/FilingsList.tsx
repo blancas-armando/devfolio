@@ -7,9 +7,9 @@
 
 import React from 'react';
 import { Box as InkBox, Text } from 'ink';
-import type { SECFiling, CompanyInfo } from '../../services/sec.js';
+import { FORM_8K_ITEMS, type SECFiling, type CompanyInfo } from '../../services/sec.js';
 import { palette } from '../../design/tokens.js';
-import { borders } from '../../design/borders.js';
+import { Panel, PanelRow, Section } from '../../components/core/Panel/index.js';
 import { symbols } from '../../design/symbols.js';
 
 export interface FilingsListProps {
@@ -23,6 +23,24 @@ function formatSize(bytes: number): string {
   if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)}MB`;
   if (bytes >= 1e3) return `${(bytes / 1e3).toFixed(0)}KB`;
   return `${bytes}B`;
+}
+
+const FORM_NAMES: Record<string, string> = {
+  '10-K': 'Annual report',
+  '10-Q': 'Quarterly report',
+  '8-K': 'Company news (current report)',
+  '20-F': 'Annual report (foreign company)',
+  '6-K': 'Company news (foreign company)',
+};
+
+// Nearly every 8-K lists this item, and it says nothing about the news
+const EXHIBITS_ITEM = '9.01';
+
+/** What an 8-K is about, or the form's name when the description is only its number */
+export function describeFiling(filing: SECFiling): string {
+  const topics = (filing.items ?? []).filter(item => item !== EXHIBITS_ITEM).map(item => FORM_8K_ITEMS[item]).filter(Boolean);
+  if (topics.length > 0) return topics.join(', ');
+  return filing.description === filing.form ? FORM_NAMES[filing.form] ?? filing.form : filing.description;
 }
 
 // Get form type color
@@ -42,10 +60,9 @@ function getFormColor(form: string): string {
 // Filing row component
 function FilingRow({ filing, index }: { filing: SECFiling; index: number }): React.ReactElement {
   const formColor = getFormColor(filing.form);
-  const maxDescLen = 45;
 
   return (
-    <InkBox>
+    <PanelRow>
       <InkBox width={4}>
         <Text color={palette.textTertiary}>{index + 1}.</Text>
       </InkBox>
@@ -58,102 +75,52 @@ function FilingRow({ filing, index }: { filing: SECFiling; index: number }): Rea
       <InkBox width={8}>
         <Text color={palette.textTertiary}>{formatSize(filing.size)}</Text>
       </InkBox>
-      <Text color={palette.text}>
-        {filing.description.length > maxDescLen
-          ? filing.description.substring(0, maxDescLen - 3) + '...'
-          : filing.description}
-      </Text>
-    </InkBox>
+      <InkBox width={42}>
+        <Text color={palette.text} wrap="truncate-end">{describeFiling(filing)}</Text>
+      </InkBox>
+    </PanelRow>
   );
 }
 
 export function FilingsListView({ symbol, filings, companyInfo }: FilingsListProps): React.ReactElement {
-  const width = 78;
-  const line = borders.horizontal.repeat(width - 2);
-
-  if (filings.length === 0) {
-    return (
-      <InkBox flexDirection="column" marginY={1}>
-        <Text color={palette.info}>{borders.topLeft}{line}{borders.topRight}</Text>
-        <InkBox paddingX={1}>
-          <Text color={palette.text}>SEC Filings for </Text>
-          <Text bold color={palette.text}>{symbol.toUpperCase()}</Text>
-        </InkBox>
-        <Text color={palette.info}>{borders.leftTee}{line}{borders.rightTee}</Text>
-        <InkBox paddingX={1}>
-          <Text color={palette.textTertiary}>No filings found</Text>
-        </InkBox>
-        <Text color={palette.info}>{borders.bottomLeft}{line}{borders.bottomRight}</Text>
-      </InkBox>
-    );
-  }
-
   return (
-    <InkBox flexDirection="column" marginY={1}>
-      {/* Header */}
-      <Text color={palette.info}>{borders.topLeft}{line}{borders.topRight}</Text>
-      <InkBox paddingX={1}>
-        <Text bold color={palette.text}>{symbol.toUpperCase()}</Text>
-        {companyInfo && (
-          <>
-            <Text color={palette.textTertiary}> {borders.vertical} </Text>
-            <Text color={palette.textSecondary}>{companyInfo.name}</Text>
-          </>
-        )}
-      </InkBox>
-      <InkBox paddingX={1}>
-        <Text color={palette.textTertiary}>SEC Filings</Text>
-        {companyInfo && (
-          <>
-            <Text color={palette.textTertiary}> {symbols.bullet} CIK: {companyInfo.cik}</Text>
-          </>
-        )}
-      </InkBox>
+    <Panel width={78} title={`${symbol.toUpperCase()} SEC Filings`}>
+      {companyInfo && (
+        <PanelRow>
+          <Text color={palette.textSecondary}>
+            {companyInfo.name}
+            <Text color={palette.textTertiary}> {symbols.bullet} {companyInfo.sicDescription}</Text>
+          </Text>
+        </PanelRow>
+      )}
 
-      {/* Column headers */}
-      <Text color={palette.info}>{borders.leftTee}{line}{borders.rightTee}</Text>
-      <InkBox paddingX={1}>
-        <InkBox width={4}>
-          <Text color={palette.textTertiary}>#</Text>
-        </InkBox>
-        <InkBox width={8}>
-          <Text color={palette.textTertiary}>Form</Text>
-        </InkBox>
-        <InkBox width={12}>
-          <Text color={palette.textTertiary}>Filed</Text>
-        </InkBox>
-        <InkBox width={8}>
-          <Text color={palette.textTertiary}>Size</Text>
-        </InkBox>
-        <Text color={palette.textTertiary}>Description</Text>
-      </InkBox>
-
-      {/* Filing rows */}
-      <InkBox flexDirection="column" paddingX={1}>
+      <Section>
+        {filings.length === 0 ? (
+          <PanelRow>
+            <Text color={palette.textTertiary}>No filings found</Text>
+          </PanelRow>
+        ) : (
+          <PanelRow>
+            <InkBox width={4}><Text color={palette.textTertiary}>#</Text></InkBox>
+            <InkBox width={8}><Text color={palette.textTertiary}>Form</Text></InkBox>
+            <InkBox width={12}><Text color={palette.textTertiary}>Filed</Text></InkBox>
+            <InkBox width={8}><Text color={palette.textTertiary}>Size</Text></InkBox>
+            <Text color={palette.textTertiary}>Description</Text>
+          </PanelRow>
+        )}
         {filings.map((filing, i) => (
           <FilingRow key={filing.accessionNumber} filing={filing} index={i} />
         ))}
-      </InkBox>
+      </Section>
 
-      {/* Footer with hints */}
-      <Text color={palette.info}>{borders.leftTee}{line}{borders.rightTee}</Text>
-      <InkBox paddingX={1}>
-        <Text color={palette.textTertiary}>
-          Type 'filing N' to read filing #N {symbols.bullet} e.g., 'filing 1' for the most recent
-        </Text>
-      </InkBox>
-
-      {/* Company info footer */}
-      {companyInfo && (
-        <InkBox paddingX={1}>
-          <Text color={palette.textTertiary}>
-            {companyInfo.sicDescription} {symbols.bullet} FYE: {companyInfo.fiscalYearEnd} {symbols.bullet} {companyInfo.stateOfIncorporation}
-          </Text>
-        </InkBox>
+      {filings.length > 0 && (
+        <Section>
+          <PanelRow>
+            <Text color={palette.textTertiary}>Type 'filing 1' to read the first one</Text>
+          </PanelRow>
+        </Section>
       )}
-
-      <Text color={palette.info}>{borders.bottomLeft}{line}{borders.bottomRight}</Text>
-    </InkBox>
+    </Panel>
   );
 }
 

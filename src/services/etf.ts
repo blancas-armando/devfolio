@@ -1,13 +1,9 @@
-import YahooFinance from 'yahoo-finance2';
+import { nullIfUnknownSymbol, yahooFinance } from './market/client.js';
+import { getQuoteSummary } from './market/quoteSummary.js';
 import type { ETFProfile, ETFHolding } from '../types/index.js';
 import { CACHE_TTL } from '../constants/index.js';
-import { getQuotes, getPerformanceReturnsBatch, getHistoricalData } from './market.js';
-
-// Initialize Yahoo Finance client with notices suppressed
-const yahooFinance = new YahooFinance({
-  suppressNotices: ['yahooSurvey'],
-  versionCheck: false,
-});
+import { getQuotes, getPerformanceReturnsBatch } from './market.js';
+import { calculateReturns, monthsBefore, type DailyClose, type PeriodReturns } from '../utils/returns.js';
 
 // Simple in-memory cache
 const cache = new Map<string, { data: unknown; expires: number }>();
@@ -42,6 +38,36 @@ const SECTOR_NAMES: Record<string, string> = {
 };
 
 // ═══════════════════════════════════════════════════════════════════════════
+// Returns
+// ═══════════════════════════════════════════════════════════════════════════
+
+const CHART_DAYS = 90;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+type FundHistory = { dailyPrices: DailyClose[]; returns: PeriodReturns };
+
+function perYear(totalPercent: number | null, years: number): number | null {
+  return totalPercent === null ? null : ((1 + totalPercent / 100) ** (1 / years) - 1) * 100;
+}
+
+async function getFundHistory(symbol: string): Promise<FundHistory> {
+  const now = new Date();
+  // A month more than five years, so there is a close before the five-year mark
+  const { quotes } = await yahooFinance.chart(symbol, { period1: monthsBefore(now, 61), interval: '1d' });
+
+  const dailyPrices = quotes.flatMap(({ date, close }) => (close ? { date, close } : []));
+  // Yahoo lowers older closes by each dividend paid since, so these returns include dividends
+  const withDividends = quotes.flatMap(({ date, adjclose }) => (adjclose ? { date, close: adjclose } : []));
+  const latest = withDividends.at(-1)?.close ?? 0;
+  const returns = calculateReturns(withDividends, latest, now);
+
+  return {
+    dailyPrices: dailyPrices.filter(({ date }) => now.getTime() - date.getTime() <= CHART_DAYS * DAY_MS),
+    returns: { ...returns, threeYear: perYear(returns.threeYear, 3), fiveYear: perYear(returns.fiveYear, 5) },
+  };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // ETF Profile
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -52,16 +78,14 @@ export async function getETFProfile(symbol: string): Promise<ETFProfile | null> 
 
   try {
     // Fetch ETF-specific data using quoteSummary
-    const result = await yahooFinance.quoteSummary(symbol, {
-      modules: [
-        'price',
-        'summaryDetail',
-        'fundProfile',
-        'topHoldings',
-        'fundPerformance',
-        'defaultKeyStatistics',
-      ],
-    });
+    const result = await getQuoteSummary(symbol, [
+      'price',
+      'summaryDetail',
+      'fundProfile',
+      'topHoldings',
+      'fundPerformance',
+      'defaultKeyStatistics',
+    ]);
 
     const price = result.price;
     const detail = result.summaryDetail;
@@ -70,7 +94,8 @@ export async function getETFProfile(symbol: string): Promise<ETFProfile | null> 
     const fundPerformance = result.fundPerformance;
     const stats = result.defaultKeyStatistics;
 
-    if (!price) return null;
+    // A company has no holdings or fees to show here
+    if (!price?.regularMarketPrice || !['ETF', 'MUTUALFUND'].includes(price.quoteType ?? '')) return null;
 
     // Extract top holdings (basic info first)
     const holdingsBasic: ETFHolding[] = (topHoldings?.holdings ?? []).map((h) => ({
@@ -132,18 +157,16 @@ export async function getETFProfile(symbol: string): Promise<ETFProfile | null> 
       }
     }
 
-    // Get performance data
-    const perfOverview = fundPerformance?.performanceOverview;
-    const trailingReturns = fundPerformance?.trailingReturns;
-    const riskStats = fundPerformance?.riskOverviewStatistics?.riskStatistics?.[0];
+    const { dailyPrices, returns } = await getFundHistory(symbol);
 
-    // Fetch historical prices for chart (90 days)
-    const historicalPrices = await getHistoricalData(symbol, 90);
+    // Yahoo compares a bond or gold fund with an index of its own kind, so its beta of 1 says nothing about stocks
+    const isStockFund = (topHoldings?.stockPosition ?? 0) > 0.5;
+    const risk = fundPerformance?.riskOverviewStatistics?.riskStatistics?.find(({ year }) => year === '5y');
 
     const etfProfile: ETFProfile = {
       // Identity
       symbol: price.symbol ?? symbol,
-      name: price.shortName ?? price.longName ?? symbol,
+      name: price.longName ?? price.shortName ?? symbol,
       family: fundProfile?.family ?? stats?.fundFamily ?? null,
       category: fundProfile?.categoryName ?? null,
       inceptionDate: stats?.fundInceptionDate ? new Date(stats.fundInceptionDate) : null,
@@ -152,9 +175,10 @@ export async function getETFProfile(symbol: string): Promise<ETFProfile | null> 
       asOfDate: new Date(),
 
       // Price & Yield
-      price: price.regularMarketPrice ?? 0,
+      price: price.regularMarketPrice,
+      currency: price.currency ?? 'USD',
       change: price.regularMarketChange ?? 0,
-      changePercent: price.regularMarketChangePercent ?? 0,
+      changePercent: (price.regularMarketChangePercent ?? 0) * 100,
       yield: stats?.yield ? stats.yield * 100 : (detail?.yield ? detail.yield * 100 : null),
 
       // Costs & Size
@@ -165,7 +189,7 @@ export async function getETFProfile(symbol: string): Promise<ETFProfile | null> 
 
       // Holdings
       topHoldings: holdings,
-      holdingsCount: topHoldings?.holdings?.length ?? null,
+      holdingsCount: null, // Yahoo sends the ten largest and not how many there are
 
       // Allocation
       stockPosition: topHoldings?.stockPosition ? topHoldings.stockPosition * 100 : null,
@@ -175,33 +199,28 @@ export async function getETFProfile(symbol: string): Promise<ETFProfile | null> 
       // Sector Weights
       sectorWeights,
 
-      // Performance (short-term) - from trailingReturns
-      oneMonthReturn: typeof trailingReturns?.oneMonth === 'number' ? trailingReturns.oneMonth * 100 : null,
-      threeMonthReturn: typeof trailingReturns?.threeMonth === 'number' ? trailingReturns.threeMonth * 100 : null,
-      sixMonthReturn: typeof trailingReturns?.sixMonth === 'number' ? trailingReturns.sixMonth * 100 : null,
+      // Performance
+      oneMonthReturn: returns.oneMonth,
+      threeMonthReturn: returns.threeMonth,
+      sixMonthReturn: returns.sixMonth,
+      ytdReturn: returns.ytd,
+      oneYearReturn: returns.oneYear,
+      threeYearReturn: returns.threeYear,
+      fiveYearReturn: returns.fiveYear,
 
-      // Performance (long-term)
-      ytdReturn: typeof trailingReturns?.ytd === 'number' ? trailingReturns.ytd * 100
-        : (perfOverview?.ytdReturnPct ? perfOverview.ytdReturnPct * 100 : null),
-      oneYearReturn: typeof trailingReturns?.oneYear === 'number' ? trailingReturns.oneYear * 100
-        : (perfOverview?.oneYearTotalReturn ? perfOverview.oneYearTotalReturn * 100 : null),
-      threeYearReturn: typeof trailingReturns?.threeYear === 'number' ? trailingReturns.threeYear * 100
-        : (perfOverview?.threeYearTotalReturn ? perfOverview.threeYearTotalReturn * 100 : null),
-      fiveYearReturn: typeof trailingReturns?.fiveYear === 'number' ? trailingReturns.fiveYear * 100
-        : (perfOverview?.fiveYrAvgReturnPct ? perfOverview.fiveYrAvgReturnPct * 100 : null),
-
-      // Risk
-      beta: riskStats?.beta ?? detail?.beta ?? null,
-      sharpeRatio: riskStats?.sharpeRatio ?? null,
+      // Risk; Yahoo sends 0 for funds younger than five years
+      beta: (isStockFund && risk?.beta) || null,
+      sharpeRatio: risk?.sharpeRatio || null,
 
       // Historical prices
-      historicalPrices,
+      historicalPrices: dailyPrices.map(({ close }) => close),
+      historicalData: dailyPrices,
     };
 
-    setCache(cacheKey, etfProfile, CACHE_TTL.fundamentals); // 1 hour cache
+    setCache(cacheKey, etfProfile, CACHE_TTL.quote);
     return etfProfile;
-  } catch {
-    return null;
+  } catch (error) {
+    return nullIfUnknownSymbol(error);
   }
 }
 

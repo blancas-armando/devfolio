@@ -8,9 +8,13 @@
 import React from 'react';
 import { Box as InkBox, Text } from 'ink';
 import type { MarketPulse, PulseAlert, AlertSeverity, MarketStatus } from '../../services/pulse.js';
+import { WrappedText } from '../../components/output/WrappedText.js';
 import { Panel, PanelRow, Section } from '../../components/core/Panel/index.js';
 import { palette, semantic } from '../../design/tokens.js';
 import { symbols } from '../../design/symbols.js';
+import { formatChange, truncate } from '../../utils/format.js';
+import { stripControlCodes } from '../../utils/html.js';
+import { SectorStrip } from './SectorStrip.js';
 
 export interface MarketPulseProps {
   pulse: MarketPulse;
@@ -56,7 +60,7 @@ function IndexRow({ name, price, changePercent, nearHigh, nearLow }: {
   const isUp = changePercent >= 0;
   const arrow = isUp ? symbols.arrowUp : symbols.arrowDown;
   const priceStr = price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const changeStr = `${isUp ? '+' : ''}${changePercent.toFixed(2)}%`;
+  const changeStr = formatChange(changePercent, 2);
 
   return (
     <PanelRow>
@@ -71,8 +75,8 @@ function IndexRow({ name, price, changePercent, nearHigh, nearLow }: {
           {arrow} {changeStr}
         </Text>
       </InkBox>
-      {nearHigh && <Text color={palette.textTertiary}> [near high]</Text>}
-      {nearLow && <Text color={palette.textTertiary}> [near low]</Text>}
+      {nearHigh && <Text color={palette.textTertiary}> near day high</Text>}
+      {nearLow && <Text color={palette.textTertiary}> near day low</Text>}
     </PanelRow>
   );
 }
@@ -85,7 +89,7 @@ function MoverRow({ symbol, name, changePercent }: {
 }): React.ReactElement {
   const isUp = changePercent >= 0;
   const arrow = isUp ? symbols.arrowUp : symbols.arrowDown;
-  const pctStr = `${isUp ? '+' : ''}${changePercent.toFixed(1)}%`;
+  const pctStr = formatChange(changePercent);
 
   return (
     <PanelRow>
@@ -179,24 +183,17 @@ export function MarketPulseView({ pulse }: MarketPulseProps): React.ReactElement
         )}
         {pulse.dxy && (
           <>
-            <Text color={palette.text}>DXY </Text>
+            <Text color={palette.text}>Dollar </Text>
             <Text color={pulse.dxy.changePercent >= 0 ? semantic.positive : semantic.negative}>
-              {pulse.dxy.changePercent >= 0 ? symbols.arrowUp : symbols.arrowDown}
-              {Math.abs(pulse.dxy.changePercent).toFixed(1)}%
+              {formatChange(pulse.dxy.changePercent)}
             </Text>
             <Text>  |  </Text>
           </>
         )}
-        <Text color={palette.text}>{pulse.breadth.advancing}/{pulse.breadth.declining} </Text>
-        <Text color={
-          pulse.breadth.declining > 0 && (pulse.breadth.advancing / pulse.breadth.declining) > 1.5
-            ? semantic.positive
-            : pulse.breadth.declining > 0 && (pulse.breadth.advancing / pulse.breadth.declining) < 0.7
-              ? semantic.negative
-              : semantic.warning
-        }>
-          ({pulse.breadth.declining > 0 ? (pulse.breadth.advancing / pulse.breadth.declining).toFixed(1) : '>'}:1)
-        </Text>
+        <Text color={semantic.positive}>{pulse.breadth.advancing} up</Text>
+        <Text color={palette.textTertiary}>, </Text>
+        <Text color={semantic.negative}>{pulse.breadth.declining} down</Text>
+        <Text color={palette.textTertiary}> of {pulse.breadth.total} large companies</Text>
       </PanelRow>
 
       {/* Sectors */}
@@ -204,28 +201,14 @@ export function MarketPulseView({ pulse }: MarketPulseProps): React.ReactElement
         <Section title="Sectors">
           {pulse.topSectors.length > 0 && (
             <PanelRow>
-              <Text color={palette.textTertiary}>{symbols.arrowUp} </Text>
-              {pulse.topSectors.map((s, i) => (
-                <React.Fragment key={s.name}>
-                  {i > 0 && <Text>  </Text>}
-                  <Text color={s.changePercent >= 0 ? semantic.positive : semantic.negative}>
-                    {s.name} {s.changePercent >= 0 ? '+' : ''}{s.changePercent.toFixed(1)}%
-                  </Text>
-                </React.Fragment>
-              ))}
+              <InkBox flexShrink={0}><Text color={palette.textTertiary}>{symbols.arrowUp} </Text></InkBox>
+              <SectorStrip sectors={pulse.topSectors} />
             </PanelRow>
           )}
           {pulse.bottomSectors.length > 0 && (
             <PanelRow>
-              <Text color={palette.textTertiary}>{symbols.arrowDown} </Text>
-              {pulse.bottomSectors.map((s, i) => (
-                <React.Fragment key={s.name}>
-                  {i > 0 && <Text>  </Text>}
-                  <Text color={s.changePercent >= 0 ? semantic.positive : semantic.negative}>
-                    {s.name} {s.changePercent >= 0 ? '+' : ''}{s.changePercent.toFixed(1)}%
-                  </Text>
-                </React.Fragment>
-              ))}
+              <InkBox flexShrink={0}><Text color={palette.textTertiary}>{symbols.arrowDown} </Text></InkBox>
+              <SectorStrip sectors={pulse.bottomSectors} />
             </PanelRow>
           )}
         </Section>
@@ -233,7 +216,7 @@ export function MarketPulseView({ pulse }: MarketPulseProps): React.ReactElement
 
       {/* Top Movers */}
       {pulse.topMovers.length > 0 && (
-        <Section title="Top Movers">
+        <Section title={`Top Movers of ${pulse.breadth.total} large companies`}>
           {pulse.topMovers.slice(0, 5).map((m) => (
             <MoverRow
               key={m.symbol}
@@ -250,7 +233,7 @@ export function MarketPulseView({ pulse }: MarketPulseProps): React.ReactElement
         <Section title="Headline">
           <PanelRow>
             <Text color={palette.text}>
-              {pulse.topHeadline.length > 65 ? pulse.topHeadline.substring(0, 62) + '...' : pulse.topHeadline}
+              {truncate(stripControlCodes(pulse.topHeadline), 65)}
             </Text>
           </PanelRow>
         </Section>
@@ -261,8 +244,16 @@ export function MarketPulseView({ pulse }: MarketPulseProps): React.ReactElement
         <Section title="AI Take">
           <PanelRow>
             <InkBox width={66}>
-              <Text color={palette.text} wrap="wrap">{pulse.aiTake}</Text>
+              <WrappedText color={palette.text} text={pulse.aiTake} />
             </InkBox>
+          </PanelRow>
+        </Section>
+      )}
+
+      {pulse.aiError && (
+        <Section title="AI Take">
+          <PanelRow>
+            <WrappedText color={semantic.warning} text={pulse.aiError} />
           </PanelRow>
         </Section>
       )}
@@ -271,16 +262,7 @@ export function MarketPulseView({ pulse }: MarketPulseProps): React.ReactElement
       {pulse.watchlistSnapshot.length > 0 && (
         <Section title="Your Watchlist">
           <PanelRow>
-            {pulse.watchlistSnapshot.map((w, i) => (
-              <React.Fragment key={w.symbol}>
-                {i > 0 && <Text>   </Text>}
-                <Text color={palette.text}>{w.symbol} </Text>
-                <Text color={w.changePercent >= 0 ? semantic.positive : semantic.negative}>
-                  {w.changePercent >= 0 ? symbols.arrowUp : symbols.arrowDown}
-                  {Math.abs(w.changePercent).toFixed(1)}%
-                </Text>
-              </React.Fragment>
-            ))}
+            <SectorStrip sectors={pulse.watchlistSnapshot.map(({ symbol, changePercent }) => ({ name: symbol, changePercent }))} />
           </PanelRow>
         </Section>
       )}
