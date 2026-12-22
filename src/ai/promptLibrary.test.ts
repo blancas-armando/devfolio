@@ -15,7 +15,6 @@ import {
   buildWhyPrompt,
   buildEarningsPrompt,
   buildQuickTakePrompt,
-  buildSentimentPrompt,
   buildPortfolioPrompt,
   buildWatchlistPrompt,
   buildStockComparisonPrompt,
@@ -182,6 +181,11 @@ describe('Prompt Library', () => {
       expect(prompt).toContain('S&P 500: 5234');
     });
 
+    it('should name the day the prices are from', () => {
+      expect(buildMarketBriefPrompt('', 'today')).toContain('The moves are from today.');
+      expect(buildMarketBriefPrompt('', 'Fri close')).toContain("the last session (Fri close), so never call them today's");
+    });
+
     it('should specify response schema', () => {
       expect(prompt).toContain('RESPONSE SCHEMA');
       expect(prompt).toContain('"headline"');
@@ -305,20 +309,6 @@ describe('Prompt Library', () => {
     it('should specify character limits', () => {
       expect(prompt).toContain('max 80 chars');
       expect(prompt).toContain('max 50 chars');
-    });
-  });
-
-  describe('Sentiment Prompt', () => {
-    const prompt = buildSentimentPrompt('Headline 1\nHeadline 2', 'Market');
-
-    it('should include sentiment scale', () => {
-      expect(prompt).toContain('SENTIMENT SCALE');
-      expect(prompt).toContain('very_bullish');
-      expect(prompt).toContain('+80 to +100');
-    });
-
-    it('should include mood examples', () => {
-      expect(prompt).toContain('cautious optimism');
     });
   });
 

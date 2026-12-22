@@ -1,7 +1,7 @@
 {
   "name": "devfolio-cli",
   "version": "1.1.0",
-  "description": "A Bloomberg Terminal for your command line. AI-powered financial analysis.",
+  "description": "Research stocks from your terminal: quotes, options and searchable SEC filings. No account needed, and it works with the AI you already have.",
   "type": "module",
   "bin": {
     "devfolio": "dist/ink-entry.js",
@@ -40,7 +40,7 @@
     "url": "git+https://github.com/blancas-armando/devfolio.git"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.71.2",
@@ -58,7 +58,7 @@
     "jsdom": "^27.3.0",
     "openai": "^6.49.0",
     "react": "^18.3.1",
-    "yahoo-finance2": "^3.15.4",
+    "yahoo-finance2": "^4.0.6",
     "zod": "^4.2.1"
   },
   "devDependencies": {

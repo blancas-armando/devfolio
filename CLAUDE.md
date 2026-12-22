@@ -82,7 +82,7 @@ src/
 
 ## Key Technologies
 
-- **Runtime**: Node.js 20+
+- **Runtime**: Node.js 22+
 - **Language**: TypeScript 5.7
 - **UI**: chalk + readline (terminal colors and input)
 - **Data Source**: yahoo-finance2
@@ -109,7 +109,7 @@ src/
 | `comps <SYM> [PEERS]` | Comps table: the company next to its peers |
 | `filings <SYM>` | List SEC filings (10-K, 10-Q, 8-K) |
 | `filing <N>` | Read SEC filing |
-| `news [SYM]` | Market or stock news with sentiment |
+| `news [SYM]` | Market or stock news; `news watchlist` or `news portfolio` for your own |
 | `read <N>` | Read article |
 | `w`, `watchlist` | View watchlist with events |
 | `p`, `portfolio` | View portfolio |
@@ -117,7 +117,8 @@ src/
 | `rm <SYM>` | Remove from watchlist |
 | `clear`, `home` | Clear screen |
 | `setup` | Sign in with ChatGPT, add or change an AI key, sign out |
-| `?`, `help` | Show help |
+| `?`, `help` | Show the everyday commands |
+| `help all` | Show every command |
 | `q`, `quit` | Exit |
 
 ## Services

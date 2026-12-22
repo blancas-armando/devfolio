@@ -13,7 +13,7 @@ import { WrappedText } from '../../components/output/WrappedText.js';
 import { Panel, PanelRow, Section } from '../../components/core/Panel/index.js';
 import { palette, semantic } from '../../design/tokens.js';
 import { symbols } from '../../design/symbols.js';
-import { describeVix, formatChange, formatCurrency, formatLargeMoney, truncate } from '../../utils/format.js';
+import { describeVix, formatChange, formatCurrency, formatEventDate, formatLargeMoney, truncate } from '../../utils/format.js';
 import { stripControlCodes } from '../../utils/html.js';
 import { SectorStrip } from './SectorStrip.js';
 
@@ -162,6 +162,9 @@ export function MarketBriefView({ brief }: MarketBriefProps): React.ReactElement
       {/* Date header */}
       <PanelRow>
         <Text color={palette.textTertiary}>{today}</Text>
+        {data.priceDay !== 'today' && (
+          <Text color={semantic.warning}>  Stock prices: {data.priceDay ?? 'last session'}</Text>
+        )}
       </PanelRow>
 
       {/* AI Narrative */}
@@ -280,7 +283,7 @@ export function MarketBriefView({ brief }: MarketBriefProps): React.ReactElement
               </InkBox>
               <InkBox width={14}>
                 <Text color={palette.textTertiary}>
-                  {e.date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                  {formatEventDate(e.date)}
                 </Text>
               </InkBox>
               {e.estimate !== null && (

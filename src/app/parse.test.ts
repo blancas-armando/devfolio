@@ -3,7 +3,7 @@ import {
   isSymbol, parseCompareCommand, parseFinancialsCommand, parseStockCommand, parseStockCompareCommand, splitList, toSymbol,
 } from '../cli/commands.js';
 import {
-  containsApiKey, isSentence, parseCount, parseHoldingRemoval, parseNewHolding, parsePulseSetting, withoutWatchlistPhrase,
+  containsApiKey, freeCommandsFor, isPriceAlert, isSentence, parseCount, parseHoldingRemoval, parseNewHoldings, parseSale, parsePulseSetting, withoutWatchlistPhrase,
 } from './parse.js';
 
 describe('symbols', () => {
@@ -56,6 +56,28 @@ describe('isSentence', () => {
   });
 });
 
+it('runs every form of fin and hist instead of asking the AI', () => {
+  for (const type of ['', ' income', ' is', ' balance', ' bs', ' cashflow', ' cf']) {
+    for (const period of ['', ' q', ' quarterly']) {
+      const input = `fin AAPL${type}${period}`;
+      expect(parseFinancialsCommand(input), input).not.toBeNull();
+      expect(isSentence(input), input).toBe(false);
+    }
+  }
+  expect(isSentence('hist AAPL quarterly')).toBe(false);
+});
+
+it('knows a wish for a price alert from the alert commands', () => {
+  for (const input of ['alert NVDA below 120', 'alerts NVDA', 'alert me when NVDA drops']) expect(isPriceAlert(input), input).toBe(true);
+  for (const input of ['alerts', 'alert webhook', 'alert webhook add https://example.com', 'alert list']) expect(isPriceAlert(input), input).toBe(false);
+});
+
+it('offers free commands about the symbols in a question', () => {
+  expect(freeCommandsFor(['NVDA'])).toEqual(['s NVDA', 'news NVDA', 'brief']);
+  expect(freeCommandsFor(['NVDA', 'AMD'])[0]).toBe('cs NVDA AMD');
+  expect(freeCommandsFor([])).toContain('brief');
+});
+
 describe('watchlist phrases', () => {
   const isKnown = (symbol: string): boolean => symbol === 'NVDA';
 
@@ -70,12 +92,12 @@ describe('holdings', () => {
   it('reads shares, symbol and price', () => {
     const msft = { symbol: 'MSFT', shares: 5, price: 420 };
     const aapl = { symbol: 'AAPL', shares: 10, price: 150 };
-    expect(parseNewHolding('add 5 shares of MSFT at $420')).toEqual(msft);
-    expect(parseNewHolding('add 5 shares of msft to my portfolio at $420.')).toEqual(msft);
-    expect(parseNewHolding('add 10 AAPL at 150')).toEqual(aapl);
-    expect(parseNewHolding('I bought 10 AAPL @150 each')).toEqual(aapl);
-    expect(parseNewHolding('Bought 10 AAPL at $150 to my portfolio')).toEqual(aapl);
-    expect(parseNewHolding('bought 1,000.5 brk.b at $1,234.50 per share')).toEqual({ symbol: 'BRK-B', shares: 1000.5, price: 1234.5 });
+    expect(parseNewHoldings('add 5 shares of MSFT at $420')).toEqual([msft]);
+    expect(parseNewHoldings('add 5 shares of msft to my portfolio at $420.')).toEqual([msft]);
+    expect(parseNewHoldings('add 10 AAPL at 150')).toEqual([aapl]);
+    expect(parseNewHoldings('I bought 10 AAPL @150 each')).toEqual([aapl]);
+    expect(parseNewHoldings('Bought 10 AAPL at $150 to my portfolio')).toEqual([aapl]);
+    expect(parseNewHoldings('bought 1,000.5 brk.b at $1,234.50 per share')).toEqual([{ symbol: 'BRK-B', shares: 1000.5, price: 1234.5 }]);
   });
 
   it('explains what is missing or wrong', () => {
@@ -83,19 +105,39 @@ describe('holdings', () => {
       'add 5 shares of MSFT', 'add 0 AAPL at 150', 'add -5 AAPL at 150', 'add 5 AAPL at 0', 'add 5 AAPL at -3', 'add 1,5 AAPL at 150',
       `add ${'9'.repeat(400)} AAPL at 150`, 'add 5 AAPL at market', 'add . AAPL at 150',
     ]) {
-      expect(parseNewHolding(input), input).toHaveProperty('problem');
+      expect(parseNewHoldings(input), input).toHaveProperty('problem');
     }
   });
 
   it('leaves everything else alone', () => {
     for (const input of ['add AAPL', 'add 7203.T 0700.HK', 'add 5 more tech stocks to my watchlist', 'bought 10 shares of Apple yesterday, was that smart?']) {
-      expect(parseNewHolding(input), input).toBeNull();
+      expect(parseNewHoldings(input), input).toBeNull();
+    }
+  });
+
+  it('reads several purchases on one line, and none when one is wrong', () => {
+    expect(parseNewHoldings('add 100 JPM at 200, 5 KO at 50 and 1,000 MSFT at $420')).toEqual([
+      { symbol: 'JPM', shares: 100, price: 200 }, { symbol: 'KO', shares: 5, price: 50 }, { symbol: 'MSFT', shares: 1000, price: 420 },
+    ]);
+    expect(parseNewHoldings('add 100 JPM at 200, 5 KO')).toHaveProperty('problem');
+  });
+
+  it('reads sales, but not questions about selling', () => {
+    const sale = { symbol: 'AAPL', shares: 5, hasPrice: false };
+    for (const input of ['sold 5 AAPL', 'I sold 5 shares of aapl from my portfolio.', 'rm 5 AAPL', 'remove 5 shares of AAPL from my portfolio']) {
+      expect(parseSale(input), input).toEqual(sale);
+    }
+    for (const input of ['sell 5 AAPL at $340', 'sold 5 AAPL @ 340 each']) {
+      expect(parseSale(input), input).toEqual({ ...sale, hasPrice: true });
+    }
+    for (const input of ['sold AAPL', 'sold 0 AAPL', 'rm -5 AAPL']) expect(parseSale(input), input).toHaveProperty('problem');
+    for (const input of ['rm AAPL', 'rm AAPL from portfolio', 'sell AAPL?', 'sold all my AAPL yesterday', 'should I sell 5 AAPL']) {
+      expect(parseSale(input), input).toBeNull();
     }
   });
 
   it('reads which ones to remove', () => {
     expect(parseHoldingRemoval('rm MSFT, brk.b from my portfolio')).toEqual(['MSFT', 'BRK-B']);
-    expect(parseHoldingRemoval('rm 5 shares of MSFT from my portfolio')).toHaveProperty('problem');
     expect(parseHoldingRemoval('remove all of my AAPL from my portfolio')).toBeNull();
     expect(parseHoldingRemoval('rm MSFT')).toBeNull();
   });

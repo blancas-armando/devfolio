@@ -56,11 +56,17 @@ export interface DisplayConfig {
   hintUsageCount: number;                 // Track hint usage for fading
 }
 
+export interface UpdateCheck {
+  checkedAt: number;             // When npm was last asked, in milliseconds
+  latest: string;                // The version it had, empty when never found out
+}
+
 export interface AppConfig {
   pulse: PulseConfig;
   tutorial: TutorialConfig;
   indicators: IndicatorConfig;
   display: DisplayConfig;
+  updateCheck: UpdateCheck;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -102,11 +108,14 @@ const DEFAULT_DISPLAY_CONFIG: DisplayConfig = {
   hintUsageCount: 0,
 };
 
+const DEFAULT_UPDATE_CHECK: UpdateCheck = { checkedAt: 0, latest: '' };
+
 const DEFAULT_CONFIG: AppConfig = {
   pulse: DEFAULT_PULSE_CONFIG,
   tutorial: DEFAULT_TUTORIAL_CONFIG,
   indicators: DEFAULT_INDICATOR_CONFIG,
   display: DEFAULT_DISPLAY_CONFIG,
+  updateCheck: DEFAULT_UPDATE_CHECK,
 };
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -117,7 +126,8 @@ function getConfigPath(): string {
   return join(ensureDataDir(), 'config.json');
 }
 
-export function getConfig(): AppConfig {
+/** Null when the file has a mistake in it, for example after editing it by hand */
+function readConfig(): AppConfig | null {
   const configPath = getConfigPath();
 
   if (!existsSync(configPath)) {
@@ -136,10 +146,15 @@ export function getConfig(): AppConfig {
       tutorial: { ...DEFAULT_TUTORIAL_CONFIG, ...loaded.tutorial },
       indicators: { ...DEFAULT_INDICATOR_CONFIG, ...loaded.indicators },
       display: { ...DEFAULT_DISPLAY_CONFIG, ...loaded.display },
+      updateCheck: { ...DEFAULT_UPDATE_CHECK, ...loaded.updateCheck },
     };
   } catch {
-    return DEFAULT_CONFIG;
+    return null;
   }
+}
+
+export function getConfig(): AppConfig {
+  return readConfig() ?? DEFAULT_CONFIG;
 }
 
 export function saveConfig(config: AppConfig): void {
@@ -240,6 +255,19 @@ export function resetDisplayConfig(): DisplayConfig {
   config.display = { ...DEFAULT_DISPLAY_CONFIG };
   saveConfig(config);
   return config.display;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Update Check
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Null when the settings can't be read. Saving would then replace them, and the user didn't ask for that. */
+export function readUpdateCheck(): UpdateCheck | null {
+  return readConfig()?.updateCheck ?? null;
+}
+
+export function saveUpdateCheck(updateCheck: UpdateCheck): void {
+  saveConfig({ ...getConfig(), updateCheck });
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

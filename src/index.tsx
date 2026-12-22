@@ -14,7 +14,7 @@ console.log(chalk.dim('  Please use the primary TUI entry point instead:'));
 console.log('');
 console.log(chalk.cyan('    npm run dev        ') + chalk.dim('# Development mode'));
 console.log(chalk.cyan('    npm start          ') + chalk.dim('# Production mode'));
-console.log(chalk.cyan('    npx devfolio       ') + chalk.dim('# If installed globally'));
+console.log(chalk.cyan('    devfolio           ') + chalk.dim('# If installed globally'));
 console.log('');
 console.log(chalk.dim('  The new TUI has:'));
 console.log(chalk.dim('    - Setup wizard for API keys'));

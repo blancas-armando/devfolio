@@ -28,6 +28,7 @@ export interface SearchOptions {
   symbol?: string;
   form?: string;
   section?: string;
+  filingId?: number;
   limit?: number;
   offset?: number;
 }
@@ -41,7 +42,7 @@ export interface SearchOptions {
  */
 export function searchFTS(query: string, options: SearchOptions = {}): SearchResult[] {
   const db = getDb();
-  const { symbol, form, section, limit = 20, offset = 0 } = options;
+  const { symbol, form, section, filingId, limit = 20, offset = 0 } = options;
 
   // Build the FTS query
   // Escape special FTS characters and prepare for matching
@@ -87,6 +88,10 @@ export function searchFTS(query: string, options: SearchOptions = {}): SearchRes
   if (section) {
     sql += ' AND fc.section_name LIKE ?';
     params.push(`%${section}%`);
+  }
+  if (filingId) {
+    sql += ' AND sf.id = ?';
+    params.push(filingId);
   }
 
   sql += ' ORDER BY score LIMIT ? OFFSET ?';
@@ -192,11 +197,23 @@ export function compareRiskFactors(symbol: string, limit: number = 3): SearchRes
     .slice(0, limit);
 }
 
-/** The part of a passage around the first word searched for */
+/** The part of a passage that has the most of the words searched for */
 export function previewAround(content: string, query: string, length = 200): string {
   const text = content.replace(/\s+/g, ' ');
-  const positions = query.replaceAll('"', '').split(/\s+/).map(word => text.toLowerCase().indexOf(word.toLowerCase())).filter(i => i >= 0);
-  const start = positions.length > 0 ? Math.max(0, Math.min(...positions) - length / 2) : 0;
+  const lower = text.toLowerCase();
+  const words = [...new Set(query.toLowerCase().replaceAll('"', '').split(/\s+/).filter(Boolean))];
+
+  let best = { start: 0, found: 0 };
+  for (const word of words) {
+    for (let at = lower.indexOf(word); at >= 0; at = lower.indexOf(word, at + word.length)) {
+      const start = Math.max(0, Math.floor(at - length / 4));
+      const part = lower.slice(start, start + length);
+      const found = words.filter(other => part.includes(other)).length;
+      if (found > best.found) best = { start, found };
+    }
+  }
+
+  const { start } = best;
   return `${start > 0 ? '...' : ''}${text.slice(start, start + length).trim()}${start + length < text.length ? '...' : ''}`;
 }
 

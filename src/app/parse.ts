@@ -2,7 +2,7 @@
  * Works out what a typed line means, without doing anything yet
  */
 
-import { isSymbol, splitList, toSymbol } from '../cli/commands.js';
+import { isSymbol, parseFinancialsCommand, parseHistoryCommand, splitList, toSymbol } from '../cli/commands.js';
 import type { PulseConfig } from '../db/config.js';
 import { KNOWN_COMMANDS } from '../utils/fuzzy.js';
 
@@ -41,7 +41,7 @@ const TAKES_ONE_WORD = new Set([
 ]);
 
 const isPlainArgument = (word: string): boolean =>
-  isSymbol(word) || /^[\d.,/$%-]+$/.test(word) || ['quarterly', 'cashflow', 'balance'].includes(word.toLowerCase());
+  isSymbol(word) || /^[\d.,/$%-]+$/.test(word);
 
 /** Whether a line only happens to start with a command word, like "news about Tesla" */
 export function isSentence(input: string): boolean {
@@ -50,10 +50,24 @@ export function isSentence(input: string): boolean {
   const words = splitList(rest.join(' '));
 
   if (!KNOWN_COMMANDS.includes(command) || TAKES_FREE_TEXT.test(input.trim()) || words.length < 2) return false;
+  // "fin AAPL is" asks for the income statement
+  if (parseFinancialsCommand(input.trim()) || parseHistoryCommand(input.trim())) return false;
   if (input.trim().endsWith('?') || words.some(word => SENTENCE_WORDS.has(word))) return true;
   // Someone who types only capitals means symbols: "add AAPL GOOGLE" is a misspelled command
   if (words.every(word => word === word.toUpperCase())) return false;
   return TAKES_ONE_WORD.has(command) || !words.every(isPlainArgument);
+}
+
+/** "alert NVDA below 120" asks for something the app can't do */
+export function isPriceAlert(input: string): boolean {
+  return /^alerts?\s+(?!(?:webhooks?|list|help)\b)\S/i.test(input.trim());
+}
+
+/** Commands that need no AI and fit a question about these symbols */
+export function freeCommandsFor([symbol, ...others]: string[]): string[] {
+  if (!symbol) return ['brief', 'pulse', 'news', 's AAPL'];
+  const comparison = others.length > 0 ? [`cs ${[symbol, ...others].slice(0, 4).join(' ')}`] : [];
+  return [...comparison, `s ${symbol}`, `news ${symbol}`, 'brief'];
 }
 
 /** AI keys and sign-in tokens, which must never be shown, saved or sent */
@@ -86,9 +100,23 @@ function parseAmount(text: string): number | null {
 
 export type NewHolding = { symbol: string; shares: number; price: number };
 
-/** "add 5 shares of MSFT at $420" or "bought 10 AAPL at 150"; null when the line is something else */
-export function parseNewHolding(input: string): NewHolding | Problem | null {
-  const start = input.trim().match(/^(?:i\s+)?(?:add|bought)\s+([-+$]?[\d.,]+)\s+(.+?)[.!]?$/i);
+/** One or more purchases, like "add 5 shares of MSFT at $420, 10 AAPL at 150"; null when the line is something else */
+export function parseNewHoldings(input: string): NewHolding[] | Problem | null {
+  const start = input.trim().match(/^(?:i\s+)?(?:add|bought)\s+(.+?)[.!]?$/i);
+  if (!start) return null;
+
+  const holdings: NewHolding[] = [];
+  for (const purchase of start[1].split(/(?:,\s+|\s+and\s+)(?=[-+$]?[\d.])/i)) {
+    const holding = parseNewHolding(purchase);
+    if (!holding || 'problem' in holding) return holding;
+    holdings.push(holding);
+  }
+  return holdings;
+}
+
+/** "5 shares of MSFT at $420" */
+function parseNewHolding(purchase: string): NewHolding | Problem | null {
+  const start = purchase.match(/^([-+$]?[\d.,]+)\s+(.+)$/);
   if (!start) return null;
 
   const [, shares, rest] = start;
@@ -109,15 +137,30 @@ export function parseNewHolding(input: string): NewHolding | Problem | null {
   return { symbol: toSymbol(symbol), shares: amounts.shares, price: amounts.price };
 }
 
+export type Sale = { symbol: string; shares: number; hasPrice: boolean };
+
+/** "sold 5 AAPL", with or without its price, or "rm 5 AAPL"; null when the line is something else */
+export function parseSale(input: string): Sale | Problem | null {
+  const line = input.trim().replace(/[.!]$/, '').replace(/\s+from\s+(?:my\s+|the\s+)?portfolio$/i, '');
+  const match = line.match(/^(?:i\s+)?(sold|sell|rm|remove)\s+(?:([-+$]?[\d.,]+)\s+)?(?:shares?\s+(?:of\s+)?)?(\S+)(\s+(?:at|for|@)\s*\$?[\d.,]+(?:\s+(?:each|(?:per|a)\s+share))?)?$/i);
+  if (!match || !isSymbol(match[3])) return null;
+
+  const [, verb, amount, word, price] = match;
+  const symbol = toSymbol(word);
+  if (!amount) {
+    return /^s/i.test(verb) ? { problem: `Say how many shares, like: sold 5 ${symbol}. If you sold all of them: rm ${symbol} from portfolio` } : null;
+  }
+
+  const shares = parseAmount(amount);
+  return shares === null ? { problem: `Shares must be a number above zero, like: sold 5 ${symbol}` } : { symbol, shares, hasPrice: Boolean(price) };
+}
+
 /** The symbols in "rm MSFT from my portfolio"; null when the line is something else */
-export function parseHoldingRemoval(input: string): string[] | Problem | null {
+export function parseHoldingRemoval(input: string): string[] | null {
   const match = input.trim().match(/^(?:rm|remove)\s+(.+?)\s+from\s+(?:my\s+|the\s+)?portfolio[.!]?$/i);
   if (!match) return null;
 
   const words = splitList(match[1]);
-  if (/^[\d.,]+$/.test(words[0])) {
-    return { problem: `To change a holding, remove it and add it again: rm MSFT from portfolio, then ${ADD_HOLDING_EXAMPLE}` };
-  }
   return words.every(word => isSymbol(word) && !SENTENCE_WORDS.has(word)) ? words.map(toSymbol) : null;
 }
 

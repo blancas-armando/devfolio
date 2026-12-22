@@ -22,6 +22,8 @@ export interface WelcomeScreenProps {
   showTips?: boolean;
   /** Version string */
   version?: string;
+  /** A newer version to install, if there is one */
+  newVersion?: string | null;
   /** Whether an AI provider is set up */
   hasAI?: boolean;
 }
@@ -30,11 +32,14 @@ export function WelcomeScreen({
   compact = false,
   showTips = true,
   version,
+  newVersion,
   hasAI = true,
 }: WelcomeScreenProps): React.ReactElement {
   const { columns, rows } = useWindowSize();
-  const isSmallWindow = rows < FULL_LOGO_ROWS || columns < FULL_LOGO_COLUMNS;
-  const logo = compact || isSmallWindow ? logoCompactLines : logoLines;
+  const isSmall = compact || rows < FULL_LOGO_ROWS || columns < FULL_LOGO_COLUMNS;
+  const logo = isSmall ? logoCompactLines : logoLines;
+  // Ink erases the terminal's history when its output is as tall as the window, so a small one gets no blank lines
+  const gap = isSmall ? 0 : 1;
 
   return (
     <InkBox flexDirection="column" alignItems="center" marginTop={1}>
@@ -45,23 +50,21 @@ export function WelcomeScreen({
         ))}
       </InkBox>
 
-      {/* Tagline */}
-      <InkBox marginTop={1}>
+      {/* Tagline and version */}
+      <InkBox flexDirection={isSmall ? 'row' : 'column'} alignItems="center" gap={1} marginTop={gap}>
         <Text color={palette.textSecondary}>{tagline}</Text>
+        {version && <Text color={palette.textMuted}>v{version}</Text>}
       </InkBox>
 
-      {/* Version */}
-      {version && (
-        <InkBox marginTop={1}>
-          <Text color={palette.textMuted}>v{version}</Text>
-        </InkBox>
+      {newVersion && (
+        <Text color={palette.textTertiary}>Version {newVersion} is out: npm install -g devfolio-cli@latest</Text>
       )}
 
       {/* Tips */}
       {showTips && (
-        <InkBox flexDirection="column" marginTop={2} marginBottom={1}>
+        <InkBox flexDirection="column" marginTop={1 + gap} marginBottom={gap}>
           <Text color={palette.textSecondary}>Tips for getting started:</Text>
-          <InkBox flexDirection="column" marginTop={1} marginLeft={2}>
+          <InkBox flexDirection="column" marginTop={gap} marginLeft={2}>
             <TipItem number={1}>
               Type <Cmd>brief</Cmd> for today's market summary
             </TipItem>
@@ -74,7 +77,7 @@ export function WelcomeScreen({
                 : <>Type <Cmd>setup</Cmd> to connect AI, then ask anything</>}
             </TipItem>
             <TipItem number={4}>
-              <Cmd>help</Cmd> for all commands
+              <Cmd>help</Cmd> for more commands
             </TipItem>
           </InkBox>
         </InkBox>
