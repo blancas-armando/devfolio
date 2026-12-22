@@ -30,6 +30,11 @@ const tsmc: CompanyProfile = {
 const lineWith = (frame: string, label: string): string => frame.split('\n').find(line => line.includes(label)) ?? '';
 
 describe('StockProfile', () => {
+  it('says which charts work when there are too few prices for one', () => {
+    const { lastFrame } = renderAt(80, <StockProfile profile={{ ...profile, historicalData: [] }} timeframe="1d" />);
+    expect(lastFrame()).toContain('Try 1m, 3m, 6m, 1y, 5y or max');
+  });
+
   it('has the price in the first and last rows', () => {
     const lines = renderAt(80, <StockProfile profile={profile} />).lastFrame().trim().split('\n');
     expect(lines[0]).toContain('AAPL  $180.50  ▲ +1.29%');
@@ -47,6 +52,15 @@ describe('StockProfile', () => {
     const frame = renderAt(80, <StockProfile profile={tsmc} />).lastFrame();
     expect(lineWith(frame, 'Revenue (TTM)')).toContain('NT$3.81T');
     expect(lineWith(frame, 'Free Cash Flow')).toContain('-NT$120.00B');
+  });
+
+  it("says why a bank's revenue is missing", () => {
+    const bank: CompanyProfile = {
+      ...profile, sector: 'Financial Services', revenue: null, revenueGrowth: null, grossMargin: null, operatingMargin: null, profitMargin: null, freeCashFlow: null,
+    };
+    const frame = renderAt(80, <StockProfile profile={bank} />).lastFrame().trim();
+    expect(frame).toMatch(/Financials.*\n.*Revenue isn't shown/);
+    expect(isEvenBox(frame)).toBe(true);
   });
 
   it('shows related stocks in their own currency, long symbols and prices included', () => {

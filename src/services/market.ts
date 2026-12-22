@@ -16,8 +16,9 @@ import { JSDOM } from 'jsdom';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import type { Quote } from '../types/index.js';
-import { getTrailingCashFlow } from './market/statements.js';
+import { getTrailingResults } from './market/statements.js';
 import { majorCurrency } from '../utils/format.js';
+import { describePriceDay } from '../utils/priceDay.js';
 import { calculateReturns, type DailyClose } from '../utils/returns.js';
 import { CACHE_TTL, HISTORICAL_DAYS } from '../constants/index.js';
 import { cacheQuote, cacheQuotes, getCachedQuote, getCachedQuotes } from '../db/quoteCache.js';
@@ -60,10 +61,13 @@ export interface CompanyProfile {
 
   // Financials
   revenue: number | null;
+  /** The latest quarter against the same quarter a year earlier */
   revenueGrowth: number | null;
   grossProfit: number | null;
   grossMargin: number | null;
   operatingMargin: number | null;
+  /** The operating margin leaves out special charges, as the reported figure is missing */
+  isOperatingMarginAdjusted?: boolean;
   profitMargin: number | null;
   ebitda: number | null;
   netIncome: number | null;
@@ -103,7 +107,8 @@ export interface CompanyProfile {
   numberOfAnalysts: number | null;
 
   // Performance & Chart Data
-  asOfDate: Date;
+  /** When the price is from */
+  asOfDate: Date | null;
   oneMonthReturn: number | null;
   threeMonthReturn: number | null;
   sixMonthReturn: number | null;
@@ -160,6 +165,8 @@ function toQuote(result: YahooQuote | undefined): Quote | null {
     pe: result.trailingPE,
     high52w: result.fiftyTwoWeekHigh || undefined, // Yahoo sends 0 when it has no value
     low52w: result.fiftyTwoWeekLow || undefined,
+    priceTime: result.regularMarketTime,
+    timeZone: result.exchangeTimezoneName,
   };
 }
 
@@ -324,11 +331,18 @@ export async function getCompanyProfile(
     // Yahoo divides pence by a book value in pounds
     const priceUnit = currency === majorCurrency(currency) ? 1 : 100;
 
-    // Fetch historical prices, performance returns and cash flow
-    const [historicalDataWithDates, perfReturns, cashFlow] = await Promise.all([
-      getHistoricalDataWithDates(symbol, days),
+    // For lenders, Yahoo takes expected loan losses off revenue: 115B for Bank of America when it reported 120B.
+    // Visa also counts as "Credit Services", but it has EBITDA and lends nothing.
+    const isLender = /^(Banks|Credit Services)/.test(profile?.industry ?? '') && financial?.ebitda === undefined;
+    const results = isLender ? undefined : financial;
+
+    // Fetch historical prices, performance returns and trailing results
+    const [historicalDataWithDates, perfReturns, trailing] = await Promise.all([
+      timeframe && timeframe in INTRADAY_SESSIONS
+        ? getIntradayPrices(symbol, INTRADAY_SESSIONS[timeframe])
+        : getHistoricalDataWithDates(symbol, days),
       getPerformanceReturns(symbol),
-      getTrailingCashFlow(symbol),
+      getTrailingResults(symbol),
     ]);
     const historicalPrices = historicalDataWithDates.map(d => d.close);
 
@@ -361,17 +375,16 @@ export async function getCompanyProfile(
       beta: detail?.beta ?? null,
 
       // Financials (quoteSummary returns decimals for percentages)
-      revenue: financial?.totalRevenue ?? null,
-      revenueGrowth: financial?.revenueGrowth != null ? financial.revenueGrowth * 100 : null,
-      grossProfit: financial?.grossProfits ?? null,
-      grossMargin: financial?.grossMargins ? financial.grossMargins * 100 : null, // Yahoo sends 0 for banks, which have none
-      operatingMargin: financial?.operatingMargins != null ? financial.operatingMargins * 100 : null,
-      profitMargin: financial?.profitMargins ? financial.profitMargins * 100 : null, // 0 also means missing, as for KULR
+      revenue: results?.totalRevenue ?? null,
+      revenueGrowth: results?.revenueGrowth != null ? results.revenueGrowth * 100 : null,
+      grossProfit: results?.grossProfits ?? null,
+      grossMargin: results?.grossMargins ? results.grossMargins * 100 : null, // Yahoo sends 0 when there is none
+      profitMargin: results?.profitMargins ? results.profitMargins * 100 : null, // 0 also means missing, as for KULR
       ebitda: financial?.ebitda ?? null,
       netIncome: stats?.netIncomeToCommon ?? null,
       eps: stats?.trailingEps ?? null,
       epsGrowth: stats?.earningsQuarterlyGrowth != null ? stats.earningsQuarterlyGrowth * 100 : null,
-      ...cashFlow,
+      ...trailing,
 
       // Balance Sheet
       totalCash: financial?.totalCash ?? null,
@@ -384,9 +397,9 @@ export async function getCompanyProfile(
       peRatio: detail?.trailingPE ?? null,
       forwardPE: detail?.forwardPE ?? (currency === financialCurrency ? stats?.forwardPE : null) ?? null,
       pegRatio: stats?.pegRatio ?? null,
-      priceToSales: sameCurrency ? detail?.priceToSalesTrailing12Months ?? null : null,
+      priceToSales: sameCurrency && !isLender ? detail?.priceToSalesTrailing12Months ?? null : null,
       priceToBook: hasValuation && stats?.priceToBook != null ? stats.priceToBook / priceUnit : null,
-      evToRevenue: hasValuation ? stats?.enterpriseToRevenue ?? null : null,
+      evToRevenue: hasValuation && !isLender ? stats?.enterpriseToRevenue ?? null : null,
       evToEbitda: hasValuation ? stats?.enterpriseToEbitda ?? null : null,
 
       // Dividends (quoteSummary returns decimals for percentages)
@@ -403,7 +416,7 @@ export async function getCompanyProfile(
       numberOfAnalysts: financial?.numberOfAnalystOpinions ?? null,
 
       // Performance & Chart Data
-      asOfDate: new Date(),
+      asOfDate: price.regularMarketTime ?? null,
       ...perfReturns,
       historicalPrices,
       historicalData: historicalDataWithDates,
@@ -471,6 +484,24 @@ export async function getHistoricalDataWithDates(
 
     setCache(cacheKey, dataPoints, CACHE_TTL.historical);
     return dataPoints;
+  } catch {
+    return [];
+  }
+}
+
+/** Trading days in the charts too short for one price a day */
+const INTRADAY_SESSIONS: Record<string, number> = { '1d': 1, '5d': 5 };
+
+/** A price every five minutes over the last trading days */
+async function getIntradayPrices(symbol: string, sessions: number): Promise<HistoricalDataPoint[]> {
+  try {
+    const chart = await yahooFinance.chart(symbol, {
+      // Long enough for five trading days over weekends and a holiday
+      period1: new Date(Date.now() - 10 * DAY_MS),
+      interval: '5m',
+      includePrePost: false,
+    });
+    return lastSessions(chart, sessions).map(({ time, price }) => ({ date: time, close: price }));
   } catch {
     return [];
   }
@@ -607,11 +638,17 @@ export interface IntradayData {
   };
 }
 
-/** Only the bars of the newest trading day, in the exchange's own time zone */
-function lastSession(bars: IntradayBar[], gmtOffsetSeconds: number): IntradayBar[] {
-  const day = ({ time }: IntradayBar): string => exchangeTime(time, gmtOffsetSeconds).toISOString().slice(0, 10);
-  const newest = bars.at(-1);
-  return newest ? bars.filter(bar => day(bar) === day(newest)) : [];
+type IntradayChart = {
+  quotes: Array<{ date: Date; close: number | null; volume: number | null }>;
+  meta: { gmtoffset: number };
+};
+
+/** Only the bars of the newest trading days, in the exchange's own time zone */
+function lastSessions({ quotes, meta }: IntradayChart, count: number): IntradayBar[] {
+  const bars = quotes.flatMap(q => (q.close != null ? [{ time: q.date, price: q.close, volume: q.volume ?? 0 }] : []));
+  const day = ({ time }: IntradayBar): string => exchangeTime(time, meta.gmtoffset).toISOString().slice(0, 10);
+  const newest = [...new Set(bars.map(day))].slice(-count);
+  return bars.filter(bar => newest.includes(day(bar)));
 }
 
 /** Yahoo's PREPRE and POSTPOST are the hours of the night, when nothing trades */
@@ -656,10 +693,7 @@ export async function getIntradayData(symbol: string): Promise<IntradayData | nu
     const price = quoteResult.price;
     const summary = quoteResult.summaryDetail;
 
-    const bars = lastSession(
-      chartResult.quotes.flatMap(q => (q.close != null ? [{ time: q.date, price: q.close, volume: q.volume ?? 0 }] : [])),
-      meta.gmtoffset
-    );
+    const bars = lastSessions(chartResult, 1);
 
     // Calculate VWAP (Volume Weighted Average Price)
     let vwapNumerator = 0;
@@ -864,15 +898,32 @@ export async function getPerformanceReturnsBatch(
 // Search
 // ═══════════════════════════════════════════════════════════════════════════
 
-export async function searchSymbol(query: string): Promise<string[]> {
+export type SymbolMatch = { symbol: string; name: string };
+type YahooMatch = { symbol: string; quoteType: string; longname?: string; shortname?: string };
+
+const MAX_MATCHES = 3;
+
+/** Bonds and preferred shares such as F-PD, which share the company's name */
+const isPreferredShare = (symbol: string): boolean => /-P[A-Z]?$/.test(symbol);
+
+/** The best matches for a company name or a misspelled symbol, best first; none when Yahoo can't be reached */
+export async function searchSymbol(query: string): Promise<SymbolMatch[]> {
   try {
-    const results = await yahooFinance.search(query);
-    return results.quotes
-      .filter((q): q is typeof q & { quoteType: string; symbol: string } =>
-        'quoteType' in q && 'symbol' in q && q.quoteType === 'EQUITY'
-      )
-      .map((q) => q.symbol)
-      .slice(0, 5);
+    const { quotes } = await yahooFinance.search(query, {
+      newsCount: 0,
+      enableFuzzyQuery: !query.includes(' '), // Finds typos, but almost anything for several words
+    });
+    const matches = quotes
+      .filter((quote): quote is typeof quote & YahooMatch => 'quoteType' in quote && quote.quoteType !== 'OPTION')
+      .filter(({ symbol }) => symbol !== query.toUpperCase() && !isPreferredShare(symbol));
+    if (matches.length === 0) return [];
+
+    // After Tesla itself come funds, futures and foreign listings of Tesla, which only distract
+    const [best] = matches;
+    return matches
+      .filter(match => match.quoteType === best.quoteType && (best.symbol.includes('.') || !match.symbol.includes('.')))
+      .slice(0, MAX_MATCHES)
+      .map(({ symbol, longname, shortname }) => ({ symbol, name: longname ?? shortname ?? symbol }));
   } catch {
     return [];
   }
@@ -1077,6 +1128,7 @@ export async function getEventsCalendar(symbols: string[]): Promise<EventsCalend
   const earnings: EarningsEventInfo[] = [];
   const dividends: DividendEventInfo[] = [];
   const now = new Date();
+  const startOfDay = new Date(now.getTime() - (now.getTime() % DAY_MS)); // Ex-dividend dates are midnight UTC
   const thirtyDaysFromNow = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
 
   await Promise.all(
@@ -1101,6 +1153,7 @@ export async function getEventsCalendar(symbols: string[]): Promise<EventsCalend
                 date: earningsDate,
                 estimate: calendar.earnings.earningsAverage ?? null,
               });
+              break; // A date that isn't confirmed comes as a range
             }
           }
         }
@@ -1108,7 +1161,7 @@ export async function getEventsCalendar(symbols: string[]): Promise<EventsCalend
         // Check for upcoming dividends
         if (calendar?.exDividendDate) {
           const exDate = new Date(calendar.exDividendDate);
-          if (exDate >= now && exDate <= thirtyDaysFromNow) {
+          if (exDate >= startOfDay && exDate <= thirtyDaysFromNow) {
             dividends.push({
               symbol,
               name,
@@ -1147,9 +1200,12 @@ export interface NewsArticle {
   symbols: string[];
 }
 
+/** Yahoo needs one request per symbol, so news covers no more than this many */
+export const MAX_NEWS_SYMBOLS = 5;
+
 export async function getNewsFeed(symbols: string[] = []): Promise<NewsArticle[]> {
   // Yahoo tags the day's market stories with the Dow; under SPY it mostly has retirement and fund advice
-  const queries = symbols.length > 0 ? symbols.slice(0, 5) : ['^DJI'];
+  const queries = symbols.length > 0 ? symbols.slice(0, MAX_NEWS_SYMBOLS) : ['^DJI'];
   const cacheKey = `news:${queries.join(',')}`;
   const cached = getCached<NewsArticle[]>(cacheKey);
   if (cached) return cached;
@@ -1285,6 +1341,8 @@ export interface UpcomingEarnings {
 export interface MarketBriefData {
   // Timestamp
   asOfDate: Date;
+  /** The day the stock prices are from: "today" or "Fri close" */
+  priceDay?: string;
 
   // Major indices with historical context
   indices: IndexWithHistory[];
@@ -1474,6 +1532,10 @@ export async function getMarketBriefData(): Promise<MarketBriefData> {
 
     const briefData: MarketBriefData = {
       asOfDate: new Date(),
+      priceDay: indexQuotes[0] && describePriceDay({
+        priceTime: indexQuotes[0].regularMarketTime,
+        timeZone: indexQuotes[0].exchangeTimezoneName,
+      }),
       indices,
       indicators,
       sectors,

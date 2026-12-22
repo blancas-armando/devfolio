@@ -12,7 +12,7 @@ import { Panel, PanelRow, Section } from '../../components/core/Panel/index.js';
 import { palette, semantic } from '../../design/tokens.js';
 import { symbols } from '../../design/symbols.js';
 import { ASCIIChart } from '../../components/data/ASCIIChart.js';
-import { formatChange, formatLargeMoney, formatMoney, majorCurrency } from '../../utils/format.js';
+import { formatChange, formatEventDate, formatLargeMoney, formatMoment, formatMoney, majorCurrency } from '../../utils/format.js';
 
 export interface ETFProfileProps {
   etf: ETFProfileType;
@@ -168,7 +168,7 @@ export function ETFProfileView({ etf }: ETFProfileProps): React.ReactElement {
         {etf.inceptionDate && (
           <MetricRow
             label="Inception"
-            value={etf.inceptionDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+            value={formatEventDate(etf.inceptionDate, { year: 'numeric' })}
           />
         )}
       </Section>
@@ -268,13 +268,7 @@ export function ETFProfileView({ etf }: ETFProfileProps): React.ReactElement {
       {/* Footer with timestamp */}
       <PanelRow>
         <Text color={palette.textTertiary}>
-          {etf.symbol} {price} as of {etf.asOfDate.toLocaleString('en-US', {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-            hour: 'numeric',
-            minute: '2-digit'
-          })}
+          {etf.symbol} {price}{etf.asOfDate && ` as of ${formatMoment(etf.asOfDate)}`}
         </Text>
       </PanelRow>
     </Panel>

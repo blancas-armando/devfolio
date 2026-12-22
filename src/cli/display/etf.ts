@@ -7,7 +7,7 @@ import chalk from 'chalk';
 import asciichart from 'asciichart';
 import { samplePoints } from '../../components/data/samplePoints.js';
 import type { ETFProfile } from '../../types/index.js';
-import { formatCurrency, formatPercent } from '../../utils/format.js';
+import { formatCurrency, formatEventDate, formatMoment, formatPercent } from '../../utils/format.js';
 import { stripAnsi, formatLargeNumber } from '../ui.js';
 import { showHint } from '../hints.js';
 
@@ -75,7 +75,7 @@ export function displayETFProfile(etf: ETFProfile): void {
   console.log(chalk.cyan('│') + ' ' + aumLine + ' '.repeat(aumPadding) + ' ' + chalk.cyan('│'));
 
   if (etf.inceptionDate) {
-    const inceptionLine = `Inception  ${etf.inceptionDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
+    const inceptionLine = `Inception  ${formatEventDate(etf.inceptionDate, { year: 'numeric' })}`;
     const inceptionPadding = Math.max(0, innerWidth - inceptionLine.length);
     console.log(chalk.cyan('│') + ' ' + chalk.dim(inceptionLine) + ' '.repeat(inceptionPadding) + ' ' + chalk.cyan('│'));
   }
@@ -245,14 +245,7 @@ export function displayETFProfile(etf: ETFProfile): void {
   }
 
   // As of date
-  const asOfStr = `As of ${etf.asOfDate.toLocaleString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true
-  })}`;
+  const asOfStr = `As of ${etf.asOfDate ? formatMoment(etf.asOfDate) : 'N/A'}`;
   const asOfPadding = Math.max(0, innerWidth - asOfStr.length);
   console.log(chalk.cyan('│') + ' ' + chalk.dim(asOfStr) + ' '.repeat(asOfPadding) + ' ' + chalk.cyan('│'));
 
@@ -345,17 +338,9 @@ export function displayETFComparison(etfs: ETFProfile[]): void {
     console.log(chalk.cyan('│') + ' ' + line + ' '.repeat(padding) + ' ' + chalk.cyan('│'));
   }
 
-  // As of date (use the most recent timestamp from the ETFs)
-  const mostRecentDate = etfs.reduce((latest, e) =>
-    e.asOfDate > latest ? e.asOfDate : latest, etfs[0].asOfDate);
-  const asOfStr = `As of ${mostRecentDate.toLocaleString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true
-  })}`;
+  // The oldest price, so the time holds for all of them
+  const [oldest] = etfs.flatMap(e => e.asOfDate ?? []).sort((a, b) => a.getTime() - b.getTime());
+  const asOfStr = `As of ${oldest ? formatMoment(oldest) : 'N/A'}`;
   console.log(chalk.cyan('├' + '─'.repeat(width - 2) + '┤'));
   const asOfPadding = Math.max(0, innerWidth - asOfStr.length);
   console.log(chalk.cyan('│') + ' ' + chalk.dim(asOfStr) + ' '.repeat(asOfPadding) + ' ' + chalk.cyan('│'));

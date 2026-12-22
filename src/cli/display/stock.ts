@@ -8,7 +8,7 @@ import asciichart from 'asciichart';
 import type { CompanyProfile } from '../../services/market.js';
 import type { QuickTake } from '../../services/quicktake.js';
 import type { RelatedStock } from '../../services/screener.js';
-import { formatCurrency, formatPercent, formatPercentValue } from '../../utils/format.js';
+import { formatCurrency, formatMoment, formatPercent, formatPercentValue } from '../../utils/format.js';
 import {
   stripAnsi,
   wrapText,
@@ -117,7 +117,7 @@ export function displayCompanyProfile(
   // Financials Section
   drawSection('Financials', [
     ['Revenue (TTM)', formatLargeNumber(profile.revenue)],
-    ['Revenue Growth', formatPercentValue(profile.revenueGrowth)],
+    ['Qtr Revenue YoY', formatPercentValue(profile.revenueGrowth)],
     ['Gross Margin', formatPercentValue(profile.grossMargin, false)],
     ['Operating Margin', formatPercentValue(profile.operatingMargin, false)],
     ['Profit Margin', formatPercentValue(profile.profitMargin, false)],
@@ -170,8 +170,8 @@ export function displayCompanyProfile(
     return color(`${sign}${val.toFixed(1)}%`);
   };
 
-  drawSection('Performance', [
-    ['Today', formatPerfValue(profile.changePercent)],
+  drawSection('Price Performance (without dividends)', [
+    ['Last Session', formatPerfValue(profile.changePercent)],
     ['3 Month', formatPerfValue(profile.threeMonthReturn)],
     ['YTD', formatPerfValue(profile.ytdReturn)],
   ], width);
@@ -272,7 +272,7 @@ export function displayCompanyProfile(
 
   // As of date footer
   console.log(chalk.dim('├' + '─'.repeat(width - 2) + '┤'));
-  const asOfStr = `As of ${profile.asOfDate.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
+  const asOfStr = `As of ${profile.asOfDate ? formatMoment(profile.asOfDate) : 'N/A'}`;
   const asOfPadding = Math.max(0, innerWidth - asOfStr.length);
   console.log(chalk.dim('│') + ' ' + chalk.dim(asOfStr) + ' '.repeat(asOfPadding) + ' ' + chalk.dim('│'));
 
@@ -434,7 +434,7 @@ export function displayStockComparison(profiles: CompanyProfile[]): void {
   // Section: Growth
   console.log(chalk.cyan('├─') + chalk.cyan(' Growth ') + chalk.cyan('─'.repeat(Math.max(0, width - 12))) + chalk.cyan('┤'));
 
-  const revGrowthRow = formatRow('Revenue Growth', profiles.map(p => fmtPctVal(p.revenueGrowth)), profiles.map(p => p.revenueGrowth), true);
+  const revGrowthRow = formatRow('Qtr Revenue YoY', profiles.map(p => fmtPctVal(p.revenueGrowth)), profiles.map(p => p.revenueGrowth), true);
   console.log(chalk.cyan('│') + ' ' + revGrowthRow + ' '.repeat(Math.max(0, innerWidth - stripAnsi(revGrowthRow).length)) + ' ' + chalk.cyan('│'));
 
   const epsGrowthRow = formatRow('EPS Growth', profiles.map(p => fmtPctVal(p.epsGrowth)), profiles.map(p => p.epsGrowth), true);
@@ -514,8 +514,8 @@ export function displayStockComparison(profiles: CompanyProfile[]): void {
 
   // Footer with as-of date
   console.log(chalk.cyan('├' + '─'.repeat(width - 2) + '┤'));
-  const latestDate = profiles.reduce((latest, p) => p.asOfDate > latest ? p.asOfDate : latest, profiles[0].asOfDate);
-  const asOfStr = `As of ${latestDate.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
+  const [oldest] = profiles.flatMap(p => p.asOfDate ?? []).sort((a, b) => a.getTime() - b.getTime());
+  const asOfStr = `As of ${oldest ? formatMoment(oldest) : 'N/A'}`;
   console.log(chalk.cyan('│') + ' ' + chalk.dim(asOfStr) + ' '.repeat(Math.max(0, innerWidth - asOfStr.length)) + ' ' + chalk.cyan('│'));
 
   // Legend

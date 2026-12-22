@@ -67,10 +67,10 @@ function formatStockForComparison(profile: CompanyProfile): string {
 - Price: ${formatMoney(profile.price, profile.currency)} (${formatPercentValue(profile.changePercent)})
 - Market Cap: ${formatLargeMoney(profile.marketCap, profile.currency)}
 - P/E: ${formatRatio(profile.peRatio)}, Forward P/E: ${formatRatio(profile.forwardPE)}
-- Revenue Growth: ${formatPercentValue(profile.revenueGrowth)}
+- Revenue Growth (latest quarter vs a year earlier): ${formatPercentValue(profile.revenueGrowth)}
 - Profit Margin: ${formatPercentValue(profile.profitMargin, false)}
 - Div Yield: ${formatPercentValue(profile.dividendYield, false)}
-- YTD Return: ${formatPercentValue(profile.ytdReturn)}
+- YTD Return (without dividends): ${formatPercentValue(profile.ytdReturn)}
 - Analyst Target: ${profile.targetPrice !== null ? formatMoney(profile.targetPrice, profile.currency) : 'N/A'} (${profile.recommendationKey ?? 'N/A'})`;
 }
 

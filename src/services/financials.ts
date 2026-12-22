@@ -5,7 +5,7 @@
 
 import { getCached, nullIfUnknownSymbol, setCache } from './market/client.js';
 import { getQuoteSummary } from './market/quoteSummary.js';
-import { getFreeCashFlow, getNumber, getStatements } from './market/statements.js';
+import { getEbitda, getFreeCashFlow, getNumber, getOperatingIncome, getRevenue, getStatements, isRevenueHidden } from './market/statements.js';
 import { majorCurrency } from '../utils/format.js';
 import { CACHE_TTL } from '../constants/index.js';
 
@@ -22,11 +22,15 @@ export interface IncomeStatementRow {
   grossProfit: number | null;
   operatingExpenses: number | null;
   operatingIncome: number | null;
+  /** Without special charges, as the reported figure is missing */
+  isOperatingIncomeAdjusted: boolean;
   interestExpense: number | null;
   incomeBeforeTax: number | null;
   incomeTaxExpense: number | null;
   netIncome: number | null;
   ebitda: number | null;
+  /** Without special charges, as the reported figure is missing */
+  isEbitdaAdjusted: boolean;
   basicEPS: number | null;
   dilutedEPS: number | null;
 }
@@ -89,7 +93,7 @@ export interface FinancialStatements {
   incomeStatements: IncomeStatementRow[];
   balanceSheets: BalanceSheetRow[];
   cashFlows: CashFlowRow[];
-  asOfDate: Date;
+  isRevenueHidden: boolean;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -123,23 +127,26 @@ export async function getFinancialStatements(
     // Parse income statements
     const incomeStatements: IncomeStatementRow[] = rows.map(row => {
       const grossProfit = getNumber(row, 'grossProfit');
-      const operatingIncome = getNumber(row, 'operatingIncome');
+      const { amount: operatingIncome, isAdjusted: isOperatingIncomeAdjusted } = getOperatingIncome(row);
+      const { amount: ebitda, isAdjusted: isEbitdaAdjusted } = getEbitda(row);
       const operatingExpenses = (grossProfit !== null && operatingIncome !== null)
         ? grossProfit - operatingIncome
         : null;
 
       return {
         endDate: row.endDate,
-        totalRevenue: getNumber(row, 'totalRevenue', 'operatingRevenue'),
+        totalRevenue: getRevenue(row),
         costOfRevenue: getNumber(row, 'costOfRevenue'),
         grossProfit,
         operatingExpenses,
         operatingIncome,
+        isOperatingIncomeAdjusted,
         interestExpense: getNumber(row, 'interestExpense'),
         incomeBeforeTax: getNumber(row, 'pretaxIncome'),
         incomeTaxExpense: getNumber(row, 'taxProvision'),
         netIncome: getNumber(row, 'netIncome'),
-        ebitda: getNumber(row, 'EBITDA', 'normalizedEBITDA'),
+        ebitda,
+        isEbitdaAdjusted,
         basicEPS: getNumber(row, 'basicEPS'),
         dilutedEPS: getNumber(row, 'dilutedEPS'),
       };
@@ -220,7 +227,7 @@ export async function getFinancialStatements(
       incomeStatements,
       balanceSheets,
       cashFlows,
-      asOfDate: new Date(),
+      isRevenueHidden: isRevenueHidden(rows),
     };
 
     setCache(cacheKey, statements, CACHE_TTL.quote * 4); // Cache longer for statements

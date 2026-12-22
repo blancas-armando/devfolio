@@ -18,13 +18,22 @@ import {
 // Yahoo Finance Client
 // ═══════════════════════════════════════════════════════════════════════════
 
+/** For an unknown symbol Yahoo sends no options and no reason, and the library then prints its own internals */
+async function rejectEmptyOptions(response: Response): Promise<void> {
+  const isEmpty = /"result"\s*:\s*\[\s*\]/.test(await response.clone().text());
+  if (isEmpty) throw new Error('No data found for this symbol');
+}
+
 /**
  * The library prints the request address, session token included, when an answer isn't OK and
  * doesn't say why. Failing first keeps that off the screen.
  */
 export const quietFetch: typeof fetch = async (input, init) => {
   const response = await fetch(input, init);
-  if (response.status < 400) return response;
+  if (response.status < 400) {
+    if (/\/finance\/options\//.test(String(input))) await rejectEmptyOptions(response);
+    return response;
+  }
 
   const givesReason = /"error"\s*:\s*\{/.test(await response.clone().text());
   if (givesReason) return response;

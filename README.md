@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/node-%3E%3D20.0.0-brightgreen" alt="Node Version" />
+  <img src="https://img.shields.io/badge/node-%3E%3D22.0.0-brightgreen" alt="Node Version" />
   <img src="https://img.shields.io/badge/typescript-5.7-blue" alt="TypeScript" />
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License" />
 </p>
@@ -207,6 +207,7 @@ Type `help` in DevFolio for the everyday commands, or `help all` for every one.
 | `p`, `portfolio` | View portfolio |
 | `add <SYM>...`, `rm <SYM>...` | Change your watchlist |
 | `add 10 AAPL at 150` | Add shares you own |
+| `sold 5 AAPL` | Take out shares you sold |
 | `filings <SYM>` | SEC filings |
 | `filing <N>` | Read a filing from that list |
 | `filings <SYM> cache` | Index the latest filings for search |
