@@ -182,6 +182,11 @@ describe('Prompt Library', () => {
       expect(prompt).toContain('S&P 500: 5234');
     });
 
+    it('should name the day the prices are from', () => {
+      expect(buildMarketBriefPrompt('', 'today')).toContain('The moves are from today.');
+      expect(buildMarketBriefPrompt('', 'Fri close')).toContain("the last session (Fri close), so never call them today's");
+    });
+
     it('should specify response schema', () => {
       expect(prompt).toContain('RESPONSE SCHEMA');
       expect(prompt).toContain('"headline"');

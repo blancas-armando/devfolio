@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/node-%3E%3D20.0.0-brightgreen" alt="Node Version" />
+  <img src="https://img.shields.io/badge/node-%3E%3D22.0.0-brightgreen" alt="Node Version" />
   <img src="https://img.shields.io/badge/typescript-5.7-blue" alt="TypeScript" />
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License" />
 </p>
@@ -248,7 +248,7 @@ const results = await ragSearch({
 
 | Layer | Technology |
 |-------|------------|
-| **Runtime** | Node.js 20+ |
+| **Runtime** | Node.js 22+ |
 | **Language** | TypeScript 5.7 |
 | **UI Framework** | React 18 + Ink 5 (terminal rendering) |
 | **Market Data** | yahoo-finance2, CoinGecko |

@@ -26,6 +26,7 @@ const quote = (symbol: string, price: number, previousClose: number): Quote => (
 
 describe('alerts to a webhook', () => {
   const received: string[] = [];
+  const messages: string[] = [];
   let server: Server;
   let address: string;
 
@@ -34,7 +35,9 @@ describe('alerts to a webhook', () => {
       let body = '';
       request.on('data', chunk => { body += chunk; });
       request.on('end', () => {
-        received.push(JSON.parse(body).alert.title);
+        const { alert } = JSON.parse(body);
+        received.push(alert.title);
+        messages.push(alert.message);
         response.end();
       });
     });
@@ -51,6 +54,7 @@ describe('alerts to a webhook', () => {
 
   beforeEach(() => {
     received.length = 0;
+    messages.length = 0;
     getAlerts(); // Creates the table
     getDb().exec('DELETE FROM alerts; DELETE FROM webhooks;');
     getQuotes.mockReset().mockResolvedValue([]);
@@ -79,6 +83,23 @@ describe('alerts to a webhook', () => {
     await checkAlerts();
 
     expect(received).toEqual(['AAA down 6.0%', 'BBB down 10.0%', 'AAA down 9.6%']);
+  });
+
+  it("names the day of a move that wasn't today", async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-20T15:00:00Z'), toFake: ['Date'] }); // A Sunday
+    try {
+      addWebhook(address);
+      const session = { priceTime: new Date('2026-12-18T21:00:00Z'), timeZone: 'America/New_York' };
+      getQuotes.mockResolvedValue([{ ...quote('AAA', 94, 100), ...session }]);
+      await checkAlerts();
+      vi.setSystemTime(new Date('2026-12-18T21:05:00Z'));
+      getQuotes.mockResolvedValue([{ ...quote('BBB', 45, 50), ...session }]);
+      await checkAlerts();
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(messages).toEqual(['AAA was down 6.00% at the Fri close, $94.00', 'BBB is down 10.00% today at $45.00']);
   });
 
   it('ignores prices saved before an outage', async () => {

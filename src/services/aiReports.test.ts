@@ -5,9 +5,15 @@ import { clearCache, yahooFinance } from './market/client.js';
 import { describeBreadth } from './brief.js';
 import { getCompanyProfile } from './market.js';
 import { getQuickTake } from './quicktake.js';
+import { generateEarningsReport } from './earnings.js';
 import { generateResearchReport } from './research.js';
 import { explainMovement } from './why.js';
 
+vi.mock('./sec.js', async importOriginal => ({
+  ...await importOriginal<typeof import('./sec.js')>(),
+  getRecentFilings: async () => [],
+  getCompanyInfo: async () => null,
+}));
 vi.mock('../ai/client.js', () => ({ complete: vi.fn(), isAIAvailable: () => true }));
 
 const promptSent = (): string => String(vi.mocked(complete).mock.calls[0][0].messages[0].content);
@@ -62,14 +68,26 @@ it('compares a move with the sector and the market, and sends every headline', a
   expect(promptSent()).toContain('2026-12-21: Story 9');
 });
 
-it('gives the AI surprises in percent, free cash flow and the right currencies', async () => {
+it('gives the AI adjusted earnings as adjusted, free cash flow and the right currencies', async () => {
   vi.mocked(complete).mockResolvedValue({ content: 'not the JSON asked for' } as never);
 
   await expect(generateResearchReport('TSM')).rejects.toBeInstanceOf(AIProviderError);
 
-  expect(promptSent()).toContain('(+1.67% surprise)');
+  expect(promptSent()).toMatch(/adjusted EPS 4\.60 vs est 4\.52$/m);
   expect(promptSent()).toContain('Free Cash Flow: NT$2.00T');
   expect(promptSent()).toContain('CURRENT PRICE: $345.00');
+});
+
+it('gives the AI the year-ago quarter, net income and adjusted earnings by their own names', async () => {
+  vi.mocked(complete).mockResolvedValue({ content: 'not the JSON asked for' } as never);
+  vi.spyOn(yahooFinance, 'fundamentalsTimeSeries').mockResolvedValue(
+    ['2026-09-30', '2026-06-30', '2026-03-31', '2025-12-31', '2025-09-30'].map((date, i) => ({ date: new Date(date), netIncome: -(i + 1) * 1e9 })) as never
+  );
+
+  await generateEarningsReport('TSM').catch(() => null);
+
+  expect(promptSent()).toMatch(/A YEAR EARLIER.*\n\nQuarter ended Sep 2025:[^]*Net Income: -NT\$5\.00B/);
+  expect(promptSent()).toContain('Adjusted EPS: $4.60 vs Est $4.52 (In-line)');
 });
 
 it('says why there is no quick take', async () => {

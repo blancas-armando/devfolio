@@ -156,10 +156,13 @@ ${IDENTITY.never.map(n => `- ${n}`).join('\n')}`;
 // MARKET BRIEF PROMPT
 // ═══════════════════════════════════════════════════════════════════════════════
 
-export function buildMarketBriefPrompt(marketData: string): string {
+/** priceDay is the day the prices are from: "today" or "Fri close"; undefined when unknown */
+export function buildMarketBriefPrompt(marketData: string, priceDay?: string): string {
+  const session = priceDay === 'today' ? 'today' : `the last session (${priceDay ?? 'day unknown'}), so never call them today's`;
+
   return `${buildBaseContext()}
 
-TASK: Write the market brief: why the market moved today, not just how much.
+TASK: Write the market brief: why the market moved, not just how much. The moves are from ${session}.
 
 MARKET DATA:
 ${marketData}
@@ -172,7 +175,7 @@ EXPLAINING THE MOVES:
 - Each field adds something new: never repeat a move or reason from an earlier field
 - If no headline explains the day, say so once, in the summary, and never offer a guess
 - If no headline explains a sector's move, state the move alone, without a reason
-- Ignore headlines that aren't about today's market
+- Ignore headlines that aren't about the market in that session
 - Never mention trading volume, support levels, or events that aren't in the data
 
 RESPONSE SCHEMA:

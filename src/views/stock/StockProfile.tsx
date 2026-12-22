@@ -19,8 +19,9 @@ import { PriceWithChange } from '../../components/data/PriceChange.js';
 import { ASCIIChart } from '../../components/data/ASCIIChart.js';
 import { AsciiLogo } from '../../components/data/AsciiLogo.js';
 import { ReturnsGrid } from '../../components/data/ReturnsGrid.js';
+import { FinancialNotes, hasHiddenRevenue } from './FinancialNotes.js';
 import { WrappedText } from '../../components/output/WrappedText.js';
-import { formatLargeMoney, formatLargeNumber, formatMoney, formatPercent, formatPercentValue, formatRatio, majorCurrency } from '../../utils/format.js';
+import { formatLargeMoney, formatLargeNumber, formatMoment, formatMoney, formatPercent, formatPercentValue, formatRatio, majorCurrency } from '../../utils/format.js';
 
 export interface StockProfileProps {
   profile: CompanyProfile;
@@ -86,9 +87,9 @@ export function StockProfile({ profile, quickTake, aiError, relatedStocks, timef
 
   const financialMetrics: MetricItem[] = [
     { label: 'Revenue (TTM)', value: formatStatement(profile.revenue) },
-    { label: 'Revenue Growth', value: formatPercentValue(profile.revenueGrowth) },
+    { label: 'Qtr Revenue YoY', value: formatPercentValue(profile.revenueGrowth) },
     { label: 'Gross Margin', value: formatPercentValue(profile.grossMargin, false) },
-    { label: 'Operating Margin', value: formatPercentValue(profile.operatingMargin, false) },
+    { label: `Operating Margin${profile.isOperatingMarginAdjusted ? '*' : ''}`, value: formatPercentValue(profile.operatingMargin, false) },
     { label: 'Profit Margin', value: formatPercentValue(profile.profitMargin, false) },
     { label: 'Free Cash Flow', value: formatStatement(profile.freeCashFlow) },
   ];
@@ -109,7 +110,7 @@ export function StockProfile({ profile, quickTake, aiError, relatedStocks, timef
     { title: 'Balance Sheet', metrics: balanceSheetMetrics },
   ]
     .map(({ title, metrics }) => ({ title, metrics: metrics.filter(metric => metric.value !== 'N/A') }))
-    .filter(({ metrics }) => metrics.length > 0);
+    .filter(({ title, metrics }) => metrics.length > 0 || (title === 'Financials' && hasHiddenRevenue(profile)));
 
   const sentimentColor = quickTake?.sentiment === 'bullish' ? semantic.positive
     : quickTake?.sentiment === 'bearish' ? semantic.negative
@@ -175,14 +176,13 @@ export function StockProfile({ profile, quickTake, aiError, relatedStocks, timef
 
       {metricSections.map(({ title, metrics }) => (
         <Section key={title} title={title}>
-          <PanelRow>
-            <MetricGrid metrics={metrics} />
-          </PanelRow>
+          {metrics.length > 0 && <PanelRow><MetricGrid metrics={metrics} /></PanelRow>}
+          {title === 'Financials' && <FinancialNotes stocks={[profile]} />}
         </Section>
       ))}
 
       {/* Performance Section */}
-      <Section title="Performance">
+      <Section title="Price Performance (without dividends)">
         <ReturnsGrid items={returnItems} />
       </Section>
 
@@ -272,15 +272,7 @@ export function StockProfile({ profile, quickTake, aiError, relatedStocks, timef
           changePercent={profile.changePercent}
           currency={profile.currency}
         />
-        <Text color={palette.textTertiary}>
-          {'  '}As of {profile.asOfDate.toLocaleString('en-US', {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-            hour: 'numeric',
-            minute: '2-digit'
-          })}
-        </Text>
+        {profile.asOfDate && <Text color={palette.textTertiary}>{'  '}As of {formatMoment(profile.asOfDate)}</Text>}
       </PanelRow>
     </Panel>
   );

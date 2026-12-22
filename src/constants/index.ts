@@ -26,3 +26,9 @@ export const MIN_CONTAINER_HEIGHT = 24;
 export const SPARKLINE_WIDTH = 10;
 export const PROGRESS_BAR_WIDTH = 20;
 export const HISTORICAL_DAYS = 7;
+
+/** For banks and insurers; see getRevenue */
+export const HIDDEN_REVENUE_NOTE = "Revenue isn't shown: Yahoo's is often wrong for banks and insurers.";
+
+/** Explains the star on an operating income, operating margin or EBITDA; see ReportedAmount */
+export const ADJUSTED_NOTE = "* Without special charges. Yahoo doesn't have the reported figure.";

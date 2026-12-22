@@ -16,8 +16,9 @@ import { JSDOM } from 'jsdom';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import type { Quote } from '../types/index.js';
-import { getTrailingCashFlow } from './market/statements.js';
+import { getTrailingResults } from './market/statements.js';
 import { majorCurrency } from '../utils/format.js';
+import { describePriceDay } from '../utils/priceDay.js';
 import { calculateReturns, type DailyClose } from '../utils/returns.js';
 import { CACHE_TTL, HISTORICAL_DAYS } from '../constants/index.js';
 import { cacheQuote, cacheQuotes, getCachedQuote, getCachedQuotes } from '../db/quoteCache.js';
@@ -60,10 +61,13 @@ export interface CompanyProfile {
 
   // Financials
   revenue: number | null;
+  /** The latest quarter against the same quarter a year earlier */
   revenueGrowth: number | null;
   grossProfit: number | null;
   grossMargin: number | null;
   operatingMargin: number | null;
+  /** The operating margin leaves out special charges, as the reported figure is missing */
+  isOperatingMarginAdjusted?: boolean;
   profitMargin: number | null;
   ebitda: number | null;
   netIncome: number | null;
@@ -103,7 +107,8 @@ export interface CompanyProfile {
   numberOfAnalysts: number | null;
 
   // Performance & Chart Data
-  asOfDate: Date;
+  /** When the price is from */
+  asOfDate: Date | null;
   oneMonthReturn: number | null;
   threeMonthReturn: number | null;
   sixMonthReturn: number | null;
@@ -160,6 +165,8 @@ function toQuote(result: YahooQuote | undefined): Quote | null {
     pe: result.trailingPE,
     high52w: result.fiftyTwoWeekHigh || undefined, // Yahoo sends 0 when it has no value
     low52w: result.fiftyTwoWeekLow || undefined,
+    priceTime: result.regularMarketTime,
+    timeZone: result.exchangeTimezoneName,
   };
 }
 
@@ -324,11 +331,16 @@ export async function getCompanyProfile(
     // Yahoo divides pence by a book value in pounds
     const priceUnit = currency === majorCurrency(currency) ? 1 : 100;
 
-    // Fetch historical prices, performance returns and cash flow
-    const [historicalDataWithDates, perfReturns, cashFlow] = await Promise.all([
+    // For lenders, Yahoo takes expected loan losses off revenue: 115B for Bank of America when it reported 120B.
+    // Visa also counts as "Credit Services", but it has EBITDA and lends nothing.
+    const isLender = /^(Banks|Credit Services)/.test(profile?.industry ?? '') && financial?.ebitda === undefined;
+    const results = isLender ? undefined : financial;
+
+    // Fetch historical prices, performance returns and trailing results
+    const [historicalDataWithDates, perfReturns, trailing] = await Promise.all([
       getHistoricalDataWithDates(symbol, days),
       getPerformanceReturns(symbol),
-      getTrailingCashFlow(symbol),
+      getTrailingResults(symbol),
     ]);
     const historicalPrices = historicalDataWithDates.map(d => d.close);
 
@@ -361,17 +373,16 @@ export async function getCompanyProfile(
       beta: detail?.beta ?? null,
 
       // Financials (quoteSummary returns decimals for percentages)
-      revenue: financial?.totalRevenue ?? null,
-      revenueGrowth: financial?.revenueGrowth != null ? financial.revenueGrowth * 100 : null,
-      grossProfit: financial?.grossProfits ?? null,
-      grossMargin: financial?.grossMargins ? financial.grossMargins * 100 : null, // Yahoo sends 0 for banks, which have none
-      operatingMargin: financial?.operatingMargins != null ? financial.operatingMargins * 100 : null,
-      profitMargin: financial?.profitMargins ? financial.profitMargins * 100 : null, // 0 also means missing, as for KULR
+      revenue: results?.totalRevenue ?? null,
+      revenueGrowth: results?.revenueGrowth != null ? results.revenueGrowth * 100 : null,
+      grossProfit: results?.grossProfits ?? null,
+      grossMargin: results?.grossMargins ? results.grossMargins * 100 : null, // Yahoo sends 0 when there is none
+      profitMargin: results?.profitMargins ? results.profitMargins * 100 : null, // 0 also means missing, as for KULR
       ebitda: financial?.ebitda ?? null,
       netIncome: stats?.netIncomeToCommon ?? null,
       eps: stats?.trailingEps ?? null,
       epsGrowth: stats?.earningsQuarterlyGrowth != null ? stats.earningsQuarterlyGrowth * 100 : null,
-      ...cashFlow,
+      ...trailing,
 
       // Balance Sheet
       totalCash: financial?.totalCash ?? null,
@@ -384,9 +395,9 @@ export async function getCompanyProfile(
       peRatio: detail?.trailingPE ?? null,
       forwardPE: detail?.forwardPE ?? (currency === financialCurrency ? stats?.forwardPE : null) ?? null,
       pegRatio: stats?.pegRatio ?? null,
-      priceToSales: sameCurrency ? detail?.priceToSalesTrailing12Months ?? null : null,
+      priceToSales: sameCurrency && !isLender ? detail?.priceToSalesTrailing12Months ?? null : null,
       priceToBook: hasValuation && stats?.priceToBook != null ? stats.priceToBook / priceUnit : null,
-      evToRevenue: hasValuation ? stats?.enterpriseToRevenue ?? null : null,
+      evToRevenue: hasValuation && !isLender ? stats?.enterpriseToRevenue ?? null : null,
       evToEbitda: hasValuation ? stats?.enterpriseToEbitda ?? null : null,
 
       // Dividends (quoteSummary returns decimals for percentages)
@@ -403,7 +414,7 @@ export async function getCompanyProfile(
       numberOfAnalysts: financial?.numberOfAnalystOpinions ?? null,
 
       // Performance & Chart Data
-      asOfDate: new Date(),
+      asOfDate: price.regularMarketTime ?? null,
       ...perfReturns,
       historicalPrices,
       historicalData: historicalDataWithDates,
@@ -1077,6 +1088,7 @@ export async function getEventsCalendar(symbols: string[]): Promise<EventsCalend
   const earnings: EarningsEventInfo[] = [];
   const dividends: DividendEventInfo[] = [];
   const now = new Date();
+  const startOfDay = new Date(now.getTime() - (now.getTime() % DAY_MS)); // Ex-dividend dates are midnight UTC
   const thirtyDaysFromNow = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
 
   await Promise.all(
@@ -1101,6 +1113,7 @@ export async function getEventsCalendar(symbols: string[]): Promise<EventsCalend
                 date: earningsDate,
                 estimate: calendar.earnings.earningsAverage ?? null,
               });
+              break; // A date that isn't confirmed comes as a range
             }
           }
         }
@@ -1108,7 +1121,7 @@ export async function getEventsCalendar(symbols: string[]): Promise<EventsCalend
         // Check for upcoming dividends
         if (calendar?.exDividendDate) {
           const exDate = new Date(calendar.exDividendDate);
-          if (exDate >= now && exDate <= thirtyDaysFromNow) {
+          if (exDate >= startOfDay && exDate <= thirtyDaysFromNow) {
             dividends.push({
               symbol,
               name,
@@ -1285,6 +1298,8 @@ export interface UpcomingEarnings {
 export interface MarketBriefData {
   // Timestamp
   asOfDate: Date;
+  /** The day the stock prices are from: "today" or "Fri close" */
+  priceDay?: string;
 
   // Major indices with historical context
   indices: IndexWithHistory[];
@@ -1474,6 +1489,10 @@ export async function getMarketBriefData(): Promise<MarketBriefData> {
 
     const briefData: MarketBriefData = {
       asOfDate: new Date(),
+      priceDay: indexQuotes[0] && describePriceDay({
+        priceTime: indexQuotes[0].regularMarketTime,
+        timeZone: indexQuotes[0].exchangeTimezoneName,
+      }),
       indices,
       indicators,
       sectors,

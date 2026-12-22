@@ -91,7 +91,7 @@ const SCREENER_MAP: Record<ScreenerPreset, ScreenerConfig> = {
   value: {
     scrId: 'undervalued_large_caps',
     title: 'Undervalued Large Caps',
-    description: 'Large cap stocks trading below intrinsic value',
+    description: "Large companies with a low price for their earnings, from Yahoo's screen",
   },
   growth: {
     scrId: 'undervalued_growth_stocks',

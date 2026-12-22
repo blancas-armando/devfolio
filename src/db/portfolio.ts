@@ -2,6 +2,7 @@ import { getDb } from './index.js';
 import { fromDbTime } from './time.js';
 import { getQuotes } from '../services/market.js';
 import type { Holding, Portfolio } from '../types/index.js';
+import { describePriceDay } from '../utils/priceDay.js';
 
 interface HoldingRow {
   id: number;
@@ -174,6 +175,7 @@ export async function getPortfolio(): Promise<Portfolio> {
       currency: quote.currency,
       // An old saved price says nothing about today
       dayChange: quote.isStale ? undefined : quote.change * h.shares,
+      priceDay: describePriceDay(quote),
     };
   });
 

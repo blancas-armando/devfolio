@@ -10,6 +10,10 @@ export interface Quote {
   pe?: number;
   high52w?: number;
   low52w?: number;
+  /** When the price is from */
+  priceTime?: Date;
+  /** Time zone of the exchange, such as "America/New_York" */
+  timeZone?: string;
   // Optional staleness info for offline viewing
   cachedAt?: Date;
   isStale?: boolean;
@@ -31,8 +35,10 @@ export interface Holding {
   gainPercent?: number;
   /** Currency of the price, cost, value and gains; GBp means pence */
   currency?: string;
-  /** Money gained or lost today; left out when there is no price from today */
+  /** Money gained or lost in the latest session; left out when the price is an old saved one */
   dayChange?: number;
+  /** The day of that session: "today" or "Fri close" */
+  priceDay?: string;
 }
 
 export interface Portfolio {
@@ -125,8 +131,8 @@ export interface ETFProfile {
   category: string | null;
   inceptionDate: Date | null;
 
-  // Data timestamp
-  asOfDate: Date;
+  /** When the price is from */
+  asOfDate: Date | null;
 
   // Price & Yield
   price: number;
