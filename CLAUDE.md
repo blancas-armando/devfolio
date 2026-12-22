@@ -82,7 +82,7 @@ src/
 
 ## Key Technologies
 
-- **Runtime**: Node.js 20+
+- **Runtime**: Node.js 22+
 - **Language**: TypeScript 5.7
 - **UI**: chalk + readline (terminal colors and input)
 - **Data Source**: yahoo-finance2
