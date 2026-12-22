@@ -4,9 +4,9 @@
 
 import { beforeEach, expect, it, vi } from 'vitest';
 import { getCryptoQuote, type CryptoQuote } from '../services/crypto.js';
-import { compareStocks, getCompanyProfile, type CompanyProfile } from '../services/market.js';
+import { compareStocks, findUnknownSymbols, getCompanyProfile, type CompanyProfile } from '../services/market.js';
 import { getOptionsOverview } from '../services/options.js';
-import { getPortfolio } from '../db/portfolio.js';
+import { addHolding, getPortfolio, sellShares, sharesOwned } from '../db/portfolio.js';
 import type { Portfolio } from '../types/index.js';
 import { executeTool } from './executor.js';
 
@@ -16,7 +16,7 @@ vi.mock('../services/crypto.js');
 vi.mock('../db/portfolio.js');
 
 const profile = {
-  symbol: 'AAPL', price: 180.123456, currency: 'USD', peRatio: 32.5, revenueGrowth: 0, pegRatio: null,
+  symbol: 'AAPL', price: 180.123456, currency: 'USD', financialCurrency: 'JPY', marketCap: 1.93e12, revenue: 2e12, peRatio: 32.5, revenueGrowth: 0, pegRatio: null,
   description: 'Makes phones', historicalPrices: [1, 2, 3], historicalData: [{ date: new Date(), close: 1 }],
 } as unknown as CompanyProfile;
 
@@ -25,7 +25,7 @@ beforeEach(() => { vi.resetAllMocks(); });
 it('sends fundamentals without long lists or missing values', async () => {
   vi.mocked(getCompanyProfile).mockResolvedValue(profile);
   vi.mocked(compareStocks).mockResolvedValue([profile]);
-  const expected = { symbol: 'AAPL', price: 180.123, currency: 'USD', peRatio: 32.5, revenueGrowth: 0 };
+  const expected = { symbol: 'AAPL', price: '$180.12', currency: 'USD', financialCurrency: 'JPY', marketCap: '$1.93T', revenue: '¥2.00T', peRatio: 32.5, revenueGrowth: 0 };
 
   expect((await executeTool('lookup_stock', { symbol: 'aapl' })).result).toEqual(expected);
   expect((await executeTool('compare_stocks', { symbols: ['AAPL', 'MSFT'] })).result).toEqual({ symbols: ['AAPL'], profiles: [expected] });
@@ -58,4 +58,26 @@ it('describes the portfolio with units and never adds up different currencies', 
     ],
     totals: [{ currency: 'USD', value: '$200.00' }, { currency: 'GBP', value: '£120.00' }],
   });
+});
+
+it('records sales, and says when nothing changed', async () => {
+  vi.mocked(sellShares).mockReturnValueOnce(true).mockReturnValueOnce(false);
+  vi.mocked(sharesOwned).mockReturnValue(5);
+
+  expect(await executeTool('sell_holding', { symbol: 'aapl', shares: 5 })).toMatchObject({
+    result: { sold: 5, sharesLeft: 5 }, changed: 'took 5 AAPL out of your portfolio, 5 left',
+  });
+  const tooMany = await executeTool('sell_holding', { symbol: 'AAPL', shares: 9 });
+  expect(tooMany.result).toEqual({ error: 'The portfolio has 5 AAPL, so nothing was changed' });
+  expect(tooMany.changed).toBeUndefined();
+});
+
+it('never saves a symbol that does not exist', async () => {
+  vi.mocked(findUnknownSymbols).mockResolvedValue(['NETFLIX']);
+  for (const [name, args] of [
+    ['add_to_watchlist', { symbols: ['NETFLIX'] }], ['add_holding', { symbol: 'NETFLIX', shares: 1, cost_basis: 1 }],
+  ] as const) {
+    expect(await executeTool(name, args)).toEqual({ name, result: { error: 'There is no symbol NETFLIX, so nothing was saved' } });
+  }
+  expect(addHolding).not.toHaveBeenCalled();
 });

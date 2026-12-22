@@ -100,9 +100,23 @@ function parseAmount(text: string): number | null {
 
 export type NewHolding = { symbol: string; shares: number; price: number };
 
-/** "add 5 shares of MSFT at $420" or "bought 10 AAPL at 150"; null when the line is something else */
-export function parseNewHolding(input: string): NewHolding | Problem | null {
-  const start = input.trim().match(/^(?:i\s+)?(?:add|bought)\s+([-+$]?[\d.,]+)\s+(.+?)[.!]?$/i);
+/** One or more purchases, like "add 5 shares of MSFT at $420, 10 AAPL at 150"; null when the line is something else */
+export function parseNewHoldings(input: string): NewHolding[] | Problem | null {
+  const start = input.trim().match(/^(?:i\s+)?(?:add|bought)\s+(.+?)[.!]?$/i);
+  if (!start) return null;
+
+  const holdings: NewHolding[] = [];
+  for (const purchase of start[1].split(/(?:,\s+|\s+and\s+)(?=[-+$]?[\d.])/i)) {
+    const holding = parseNewHolding(purchase);
+    if (!holding || 'problem' in holding) return holding;
+    holdings.push(holding);
+  }
+  return holdings;
+}
+
+/** "5 shares of MSFT at $420" */
+function parseNewHolding(purchase: string): NewHolding | Problem | null {
+  const start = purchase.match(/^([-+$]?[\d.,]+)\s+(.+)$/);
   if (!start) return null;
 
   const [, shares, rest] = start;
@@ -123,15 +137,30 @@ export function parseNewHolding(input: string): NewHolding | Problem | null {
   return { symbol: toSymbol(symbol), shares: amounts.shares, price: amounts.price };
 }
 
+export type Sale = { symbol: string; shares: number; hasPrice: boolean };
+
+/** "sold 5 AAPL", with or without its price, or "rm 5 AAPL"; null when the line is something else */
+export function parseSale(input: string): Sale | Problem | null {
+  const line = input.trim().replace(/[.!]$/, '').replace(/\s+from\s+(?:my\s+|the\s+)?portfolio$/i, '');
+  const match = line.match(/^(?:i\s+)?(sold|sell|rm|remove)\s+(?:([-+$]?[\d.,]+)\s+)?(?:shares?\s+(?:of\s+)?)?(\S+)(\s+(?:at|for|@)\s*\$?[\d.,]+(?:\s+(?:each|(?:per|a)\s+share))?)?$/i);
+  if (!match || !isSymbol(match[3])) return null;
+
+  const [, verb, amount, word, price] = match;
+  const symbol = toSymbol(word);
+  if (!amount) {
+    return /^s/i.test(verb) ? { problem: `Say how many shares, like: sold 5 ${symbol}. If you sold all of them: rm ${symbol} from portfolio` } : null;
+  }
+
+  const shares = parseAmount(amount);
+  return shares === null ? { problem: `Shares must be a number above zero, like: sold 5 ${symbol}` } : { symbol, shares, hasPrice: Boolean(price) };
+}
+
 /** The symbols in "rm MSFT from my portfolio"; null when the line is something else */
-export function parseHoldingRemoval(input: string): string[] | Problem | null {
+export function parseHoldingRemoval(input: string): string[] | null {
   const match = input.trim().match(/^(?:rm|remove)\s+(.+?)\s+from\s+(?:my\s+|the\s+)?portfolio[.!]?$/i);
   if (!match) return null;
 
   const words = splitList(match[1]);
-  if (/^[\d.,]+$/.test(words[0])) {
-    return { problem: `To change a holding, remove it and add it again: rm MSFT from portfolio, then ${ADD_HOLDING_EXAMPLE}` };
-  }
   return words.every(word => isSymbol(word) && !SENTENCE_WORDS.has(word)) ? words.map(toSymbol) : null;
 }
 

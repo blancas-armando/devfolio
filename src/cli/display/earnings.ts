@@ -4,7 +4,7 @@
  */
 
 import chalk from 'chalk';
-import { formatChange } from '../../utils/format.js';
+import { formatEventDate } from '../../utils/format.js';
 import type { EarningsReport, QuarterlyResults, KPIMetric, GuidanceMetric } from '../../services/earnings.js';
 import { stripAnsi, wrapText, truncateText } from '../ui.js';
 import { showHint } from '../hints.js';
@@ -76,7 +76,7 @@ function displayQuarterlyResultsTable(results: QuarterlyResults[], width: number
   console.log(chalk.magenta('│') + ' ' + chalk.white(opmRow) + ' '.repeat(opmPadding) + ' ' + chalk.magenta('│'));
 
   // EPS row with beat/miss coloring
-  const epsLabel = 'EPS'.padEnd(14);
+  const epsLabel = 'Adj EPS'.padEnd(14);
   let epsValues = '';
   for (const r of results.slice(0, 4)) {
     const val = r.eps.actual;
@@ -103,25 +103,6 @@ function displayQuarterlyResultsTable(results: QuarterlyResults[], width: number
   const epsConsRow = epsConsLabel + epsConsValues;
   const epsConsPadding = Math.max(0, innerWidth - epsConsRow.length);
   console.log(chalk.magenta('│') + ' ' + chalk.dim(epsConsRow) + ' '.repeat(epsConsPadding) + ' ' + chalk.magenta('│'));
-
-  // EPS Diff row with coloring
-  const epsDiffLabel = 'EPS Diff'.padEnd(14);
-  let epsDiffValues = '';
-  for (const r of results.slice(0, 4)) {
-    const diff = r.eps.diff;
-    const str = (diff !== null ? `${diff >= 0 ? '+' : ''}${diff.toFixed(1)}%` : 'N/A').padStart(12);
-    if (diff !== null && diff > 0) {
-      epsDiffValues += chalk.green(str);
-    } else if (diff !== null && diff < 0) {
-      epsDiffValues += chalk.red(str);
-    } else {
-      epsDiffValues += str;
-    }
-  }
-  const epsDiffLine = epsDiffLabel + epsDiffValues;
-  const epsDiffStripped = stripAnsi(epsDiffLine);
-  const epsDiffPadding = Math.max(0, innerWidth - epsDiffStripped.length);
-  console.log(chalk.magenta('│') + ' ' + epsDiffLine + ' '.repeat(epsDiffPadding) + ' ' + chalk.magenta('│'));
 
   console.log(chalk.magenta('├' + '─'.repeat(width - 2) + '┤'));
 }
@@ -242,7 +223,7 @@ export function displayEarningsReport(report: EarningsReport): void {
   // Next earnings date
   if (report.nextEarningsDate) {
     const daysUntil = Math.ceil((report.nextEarningsDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
-    const dateStr = `Next Earnings: ${report.nextEarningsDate.toLocaleDateString()} (${daysUntil > 0 ? `in ${daysUntil} days` : 'Today'})`;
+    const dateStr = `Next Earnings: ${formatEventDate(report.nextEarningsDate, { year: 'numeric' })} (${daysUntil > 0 ? `in ${daysUntil} days` : 'Today'})`;
     const datePadding = Math.max(0, innerWidth - dateStr.length);
     console.log(chalk.magenta('│') + ' ' + chalk.yellow(dateStr) + ' '.repeat(datePadding) + ' ' + chalk.magenta('│'));
   }
@@ -252,10 +233,7 @@ export function displayEarningsReport(report: EarningsReport): void {
   // Track Record Summary
   if (report.beatRate !== null) {
     const beatColor = report.beatRate >= 75 ? chalk.green : report.beatRate >= 50 ? chalk.yellow : chalk.red;
-    const surprise = report.avgSurprise ?? 0;
-    const surpriseColor = surprise >= 0 ? chalk.green : chalk.red;
-
-    const trackRecord = `Beat Rate: ${beatColor(`${report.beatRate.toFixed(0)}%`)}  |  Avg Surprise: ${surpriseColor(report.avgSurprise === null ? 'N/A' : formatChange(surprise))}  |  Consecutive: ${chalk.cyan(String(report.consecutiveBeats ?? 'N/A'))}`;
+    const trackRecord = `Adj EPS Beat Rate: ${beatColor(`${report.beatRate.toFixed(0)}%`)}  |  Consecutive: ${chalk.cyan(String(report.consecutiveBeats ?? 'N/A'))}`;
     const trackStripped = stripAnsi(trackRecord);
     const trackPadding = Math.max(0, innerWidth - trackStripped.length);
     console.log(chalk.magenta('│') + ' ' + trackRecord + ' '.repeat(trackPadding) + ' ' + chalk.magenta('│'));

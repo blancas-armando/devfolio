@@ -51,7 +51,7 @@ export const tools = [
     type: 'function' as const,
     function: {
       name: 'lookup_stock',
-      description: 'Get the price, valuation, growth, margins, returns, dividend and analyst targets of a stock. Growth, margins, yields and returns are percentages. Currency GBp means pence. A field that is not there is unknown.',
+      description: 'Get the price, valuation, growth, margins, returns, dividend and analyst targets of a stock. Growth, margins, yields and returns are percentages. A field that is not there is unknown.',
       parameters: {
         type: 'object',
         properties: {
@@ -86,6 +86,21 @@ export const tools = [
           },
         },
         required: ['symbol', 'shares', 'cost_basis'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'sell_holding',
+      description: 'Record that the user sold shares, or remove shares from the portfolio. Only call it when they say so.',
+      parameters: {
+        type: 'object',
+        properties: {
+          symbol: { type: 'string', description: 'Stock ticker symbol' },
+          shares: { type: 'number', description: 'Number of shares sold. For a whole position, the number they own' },
+        },
+        required: ['symbol', 'shares'],
       },
     },
   },
@@ -179,7 +194,7 @@ export const tools = [
     type: 'function' as const,
     function: {
       name: 'get_filings',
-      description: 'Get recent SEC filings (10-K, 10-Q, 8-K) for a stock. Use this when the user asks about SEC filings, annual reports, quarterly reports, or regulatory filings.',
+      description: 'List SEC filings with their dates. Says nothing about what is in them',
       parameters: {
         type: 'object',
         properties: {
@@ -189,6 +204,48 @@ export const tools = [
           },
         },
         required: ['symbol'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'read_filing',
+      description: 'Get passages about a topic from the latest SEC report of a company, or from its latest filing of one form. The only source for what a filing says.',
+      parameters: {
+        type: 'object',
+        properties: {
+          symbol: { type: 'string', description: 'Stock ticker symbol' },
+          topic: { type: 'string', description: 'The words to look for, as the filing would write them, such as "data center demand"' },
+          form: { type: 'string', enum: ['10-K', '10-Q', '20-F', '40-F', '8-K', '6-K'], description: 'Leave out for the latest yearly or quarterly report' },
+        },
+        required: ['symbol', 'topic'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'get_events',
+      description: 'Get earnings and ex-dividend dates in the next 30 days',
+      parameters: {
+        type: 'object',
+        properties: {
+          symbols: { type: 'array', items: { type: 'string' }, description: 'Stock ticker symbols' },
+        },
+        required: ['symbols'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'get_market',
+      description: 'Get the main indices, sectors, VIX and biggest movers among large companies',
+      parameters: {
+        type: 'object',
+        properties: {},
+        required: [],
       },
     },
   },
@@ -228,17 +285,4 @@ export const tools = [
   },
 ];
 
-export type ToolName =
-  | 'show_dashboard'
-  | 'add_to_watchlist'
-  | 'remove_from_watchlist'
-  | 'lookup_stock'
-  | 'add_holding'
-  | 'show_portfolio'
-  | 'get_news'
-  | 'lookup_etf'
-  | 'compare_etfs'
-  | 'compare_stocks'
-  | 'get_filings'
-  | 'get_options'
-  | 'get_crypto';
+export type { ToolName } from './schemas.js';

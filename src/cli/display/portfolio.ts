@@ -4,7 +4,7 @@
  */
 
 import chalk from 'chalk';
-import { formatCurrency, formatMoney, formatPercent } from '../../utils/format.js';
+import { formatCurrency, formatEventDate, formatMoney, formatPercent } from '../../utils/format.js';
 import { totalsByCurrency } from '../../utils/portfolioTotals.js';
 import { drawBox, stripAnsi } from '../ui.js';
 import { getWatchlist } from '../../db/watchlist.js';
@@ -71,11 +71,11 @@ export async function showWatchlist(): Promise<void> {
     lines.push(chalk.bold.yellow('Upcoming Events'));
 
     for (const e of upcomingEarnings) {
-      const dateStr = e.date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      const dateStr = formatEventDate(e.date);
       lines.push(`  ${chalk.cyan('E')} ${chalk.white(e.symbol.padEnd(6))} ${chalk.dim('Earnings')} ${chalk.yellow(dateStr)}`);
     }
     for (const d of upcomingDividends) {
-      const dateStr = d.exDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      const dateStr = formatEventDate(d.exDate);
       lines.push(`  ${chalk.green('D')} ${chalk.white(d.symbol.padEnd(6))} ${chalk.dim('Ex-Div')}   ${chalk.yellow(dateStr)}`);
     }
   }

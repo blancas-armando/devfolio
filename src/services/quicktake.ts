@@ -27,7 +27,7 @@ function formatProfileForAI(profile: CompanyProfile): string {
   const lines: string[] = [
     `${profile.symbol} - ${profile.name}`,
     `Sector: ${profile.sector}, Industry: ${profile.industry}`,
-    `Price: ${formatMoney(profile.price, profile.currency)} (${formatPercentValue(profile.changePercent)} today)`,
+    `Price: ${formatMoney(profile.price, profile.currency)} (${formatPercentValue(profile.changePercent)} in the latest session)`,
   ];
 
   if (profile.marketCap) {
@@ -37,7 +37,7 @@ function formatProfileForAI(profile: CompanyProfile): string {
     lines.push(`P/E: ${profile.peRatio.toFixed(1)}, Forward P/E: ${profile.forwardPE?.toFixed(1) ?? 'N/A'}`);
   }
   if (profile.revenueGrowth !== null) {
-    lines.push(`Revenue Growth: ${profile.revenueGrowth.toFixed(1)}%`);
+    lines.push(`Revenue Growth (latest quarter vs a year earlier): ${profile.revenueGrowth.toFixed(1)}%`);
   }
   if (profile.profitMargin !== null) {
     lines.push(`Profit Margin: ${profile.profitMargin.toFixed(1)}%`);

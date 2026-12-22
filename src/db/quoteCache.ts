@@ -24,7 +24,7 @@ function toCachedQuote(row: CacheRow): CachedQuote | null {
     if (typeof quote?.symbol !== 'string' || typeof quote.price !== 'number') return null;
 
     const cachedAt = fromDbTime(row.cached_at);
-    return { ...quote, cachedAt, isStale: Date.now() - cachedAt.getTime() > STALE_THRESHOLD_MS };
+    return { ...quote, priceTime: quote.priceTime && new Date(quote.priceTime), cachedAt, isStale: Date.now() - cachedAt.getTime() > STALE_THRESHOLD_MS };
   } catch {
     return null;
   }
