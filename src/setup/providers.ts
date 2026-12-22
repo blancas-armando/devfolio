@@ -18,6 +18,14 @@ export interface ProviderInfo {
   keyHint: string;
 }
 
+/** Signs in through the browser, so it has no key to enter */
+const CHATGPT: Pick<ProviderInfo, 'id' | 'name' | 'description'> = {
+  id: 'chatgpt',
+  name: 'ChatGPT',
+  description: 'Use your paid plan, no key needed',
+};
+
+/** Providers set up with a key or address */
 export const PROVIDERS: ProviderInfo[] = [
   {
     id: 'groq',
@@ -56,6 +64,9 @@ export const PROVIDERS: ProviderInfo[] = [
     keyHint: 'URL like http://localhost:11434',
   },
 ];
+
+/** Everything setup offers, in display order */
+export const SETUP_OPTIONS = [CHATGPT, ...PROVIDERS];
 
 /**
  * Get provider info by ID

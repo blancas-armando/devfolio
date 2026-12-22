@@ -5,31 +5,19 @@
  */
 
 import { homedir } from 'os';
-import { join } from 'path';
-import type { ProviderInfo } from './providers.js';
+import { dirname, join } from 'path';
+import type { ProviderName } from '../ai/providers/types.js';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from 'fs';
-
-const ENV_DIR = join(homedir(), '.devfolio');
-const ENV_PATH = join(ENV_DIR, '.env');
-
-/**
- * Ensure the devfolio directory exists
- */
-function ensureDir(): void {
-  if (!existsSync(ENV_DIR)) {
-    mkdirSync(ENV_DIR, { recursive: true, mode: 0o700 });
-  }
-}
 
 /**
  * Read existing .env file as key-value pairs
  */
 function readEnv(): Record<string, string> {
-  if (!existsSync(ENV_PATH)) {
+  if (!existsSync(getEnvPath())) {
     return {};
   }
 
-  const content = readFileSync(ENV_PATH, 'utf-8');
+  const content = readFileSync(getEnvPath(), 'utf-8');
   const env: Record<string, string> = {};
 
   for (const line of content.split('\n')) {
@@ -56,7 +44,10 @@ function readEnv(): Record<string, string> {
  * Write environment variables to .env file
  */
 function writeEnv(env: Record<string, string>): void {
-  ensureDir();
+  const path = getEnvPath();
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  // The mode below only applies to a new file
+  if (existsSync(path)) chmodSync(path, 0o600);
 
   const lines = [
     '# DevFolio Configuration',
@@ -75,14 +66,14 @@ function writeEnv(env: Record<string, string>): void {
     }
   }
 
-  writeFileSync(ENV_PATH, lines.join('\n') + '\n', { mode: 0o600 });
+  writeFileSync(path, lines.join('\n') + '\n', { mode: 0o600 });
 }
 
 /**
- * Save a provider's key, make it the preferred provider, and apply both now
+ * Make a provider the preferred one, save its key if it has one, and apply both now
  */
-export function saveProvider(provider: ProviderInfo, key: string): void {
-  const settings = { [provider.envKey]: key, DEVFOLIO_PROVIDER: provider.id };
+export function saveProvider(id: ProviderName, key: Record<string, string> = {}): void {
+  const settings = { ...key, DEVFOLIO_PROVIDER: id };
   writeEnv({ ...readEnv(), ...settings });
   Object.assign(process.env, settings);
 }
@@ -100,14 +91,14 @@ export function removeEnvKey(key: string): void {
  * Get the .env file path
  */
 export function getEnvPath(): string {
-  return ENV_PATH;
+  return join(homedir(), '.devfolio', '.env');
 }
 
 /**
  * Check if .env file exists
  */
 export function envExists(): boolean {
-  return existsSync(ENV_PATH);
+  return existsSync(getEnvPath());
 }
 
 /**
