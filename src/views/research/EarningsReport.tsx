@@ -2,7 +2,7 @@
  * EarningsReport Component
  *
  * Comprehensive earnings analysis with quarterly results,
- * guidance, KPIs, and SEC filings.
+ * analyst estimates, KPIs, and SEC filings.
  */
 
 import React from 'react';
@@ -90,31 +90,6 @@ function KPIRow({ name, actual, consensus, comment, unit, currencies }: {
       </InkBox>
       {comment && consensus !== null && (
         <Text color={commentColor}>{comment}</Text>
-      )}
-    </PanelRow>
-  );
-}
-
-// Guidance row component
-function GuidanceRow({ metric, guidance, change, unit, currencies }: {
-  metric: string;
-  guidance: number | string | null;
-  change: string | null;
-  unit: string;
-  currencies: Currencies;
-}): React.ReactElement {
-  const changeColor = change === 'Raised' ? semantic.positive : change === 'Lowered' ? semantic.negative : semantic.warning;
-
-  return (
-    <PanelRow>
-      <InkBox width={34}>
-        <Text color={palette.textTertiary}>{metric}</Text>
-      </InkBox>
-      <InkBox width={12}>
-        <Text color={palette.text}>{formatFigure(guidance, unit, currencies)}</Text>
-      </InkBox>
-      {change && (
-        <Text color={changeColor}>{change}</Text>
       )}
     </PanelRow>
   );
@@ -244,30 +219,7 @@ export function EarningsReportView({ report }: EarningsReportProps): React.React
         </Section>
       )}
 
-      {/* Guidance */}
-      {report.guidance.length > 0 && (
-        <Section title="Forward Guidance">
-          {report.guidance.map((g, i) => (
-            <GuidanceRow
-              key={i}
-              metric={g.metric}
-              guidance={g.guidance}
-              change={g.change}
-              unit={g.unit}
-              currencies={currencies}
-            />
-          ))}
-          {report.guidanceAnalysis && (
-            <PanelRow>
-              <InkBox width={72}>
-                <WrappedText color={palette.textSecondary} text={report.guidanceAnalysis} />
-              </InkBox>
-            </PanelRow>
-          )}
-        </Section>
-      )}
-
-      {/* Forward Estimates */}
+      {/* Analyst Estimates */}
       <Section title="Analyst Estimates">
         <PanelRow>
           <InkBox width={LABEL_WIDTH}><Text color={palette.textTertiary}>Adjusted EPS</Text></InkBox>
@@ -276,6 +228,13 @@ export function EarningsReportView({ report }: EarningsReportProps): React.React
         </PanelRow>
         <EstimateRow label="Quarter" current={formatEps(estimates.currentQuarterEps)} next={formatEps(estimates.nextQuarterEps)} />
         <EstimateRow label="Year" current={formatEps(estimates.currentYearEps)} next={formatEps(estimates.nextYearEps)} />
+        {report.estimatesAnalysis && (
+          <PanelRow>
+            <InkBox width={72}>
+              <WrappedText color={palette.textSecondary} text={report.estimatesAnalysis} />
+            </InkBox>
+          </PanelRow>
+        )}
       </Section>
 
       {/* Key Takeaways */}

@@ -348,14 +348,15 @@ TASK: Analyze ${companyName} (${symbol})'s earnings results.
 EARNINGS DATA:
 ${earningsData}
 
-CRITICAL: Only include KPIs and guidance that appear in the data. Empty arrays if none.
+CRITICAL: Only include KPIs that appear in the data. Empty array if none.
+The estimates come from analysts, not the company. Never call them guidance, or say that management issued, raised or lowered them.
 N/A means that our data source doesn't have a figure yet. Never write that the company did not report it.
 
 RESPONSE SCHEMA:
 {
   "earningsSummary": "string - 2-3 sentences: beat/miss, magnitude, reaction",
   "performanceTrend": "string - trajectory over quarters shown with numbers",
-  "guidanceAnalysis": "string - what estimates suggest: acceleration/deceleration",
+  "estimatesAnalysis": "string - one sentence: what analysts expect, compared with recent results",
   "keyTakeaways": ["string", "string", "string"],
   "outlook": "string - 2-3 sentences: what to watch next quarter",
   "kpis": [
@@ -367,34 +368,20 @@ RESPONSE SCHEMA:
       "comment": "Beat | Miss | In-line",
       "unit": "% | $ | $B | $M"
     }
-  ],
-  "guidance": [
-    {
-      "metric": "string",
-      "current": "number or null",
-      "guidance": "number or null",
-      "priorGuidance": "number or null",
-      "change": "Raised | Lowered | Maintained | Initiated",
-      "unit": "% | $ | $B | $M"
-    }
   ]
 }
 
 EXAMPLE:
 {
-  "earningsSummary": "Strong beat: EPS $1.45 vs $1.32 expected (+10%), revenue $24.5B vs $23.8B (+3%). Stock up 4% after-hours on raised guidance.",
+  "earningsSummary": "Strong beat: EPS $1.45 vs $1.32 expected (+10%), revenue $24.5B vs $23.8B (+3%). Stock up 4%.",
   "performanceTrend": "Fourth consecutive beat. Revenue growth accelerating: Q1 +5%, Q2 +7%, Q3 +9%. Operating margins expanded 150bps YoY to 32%.",
-  "guidanceAnalysis": "FY guidance raised 5% to $98B revenue, implying Q4 acceleration. Management confident despite macro headwinds.",
-  "keyTakeaways": ["EPS beat by 10% on margin expansion", "Revenue growth accelerating for 3rd quarter", "FY guidance raised despite cautious peer commentary"],
-  "outlook": "Watch Q4 for sustainability of margin gains. Key metrics: cloud growth rate (current 25%), enterprise deal pipeline, FX headwind guidance.",
+  "estimatesAnalysis": "Analysts expect EPS of $1.52 this quarter, up 12% from a year ago and above the $1.45 just reported.",
+  "keyTakeaways": ["EPS beat by 10% on margin expansion", "Revenue growth accelerating for 3rd quarter", "Analysts expect EPS growth of 12% this quarter"],
+  "outlook": "Watch Q4 for sustainability of margin gains. Key metrics: cloud growth rate (current 25%), enterprise deal pipeline, FX headwinds.",
   "kpis": [
     {"name": "EPS", "actual": 1.45, "consensus": 1.32, "diff": 9.8, "comment": "Beat", "unit": "$"},
     {"name": "Revenue", "actual": 24.5, "consensus": 23.8, "diff": 2.9, "comment": "Beat", "unit": "$B"},
     {"name": "Operating Margin", "actual": 32.0, "consensus": 30.5, "diff": 1.5, "comment": "Beat", "unit": "%"}
-  ],
-  "guidance": [
-    {"metric": "FY Revenue", "current": 94.2, "guidance": 98.0, "priorGuidance": 93.0, "change": "Raised", "unit": "$B"},
-    {"metric": "Q4 EPS", "current": null, "guidance": 1.52, "priorGuidance": 1.45, "change": "Raised", "unit": "$"}
   ]
 }
 

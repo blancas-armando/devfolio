@@ -78,6 +78,22 @@ it('gives the AI adjusted earnings as adjusted, free cash flow and the right cur
   expect(promptSent()).toContain('CURRENT PRICE: $345.00');
 });
 
+it('never asks the AI for guidance from the company, which it only has analyst estimates for', async () => {
+  vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('no SEC in tests'));
+  vi.mocked(complete).mockResolvedValue({
+    content: JSON.stringify({
+      earningsSummary: 'A beat.', performanceTrend: 'Up.', estimatesAnalysis: 'Analysts expect growth.',
+      keyTakeaways: [], outlook: 'Watch margins.', kpis: [],
+    }),
+  } as never);
+
+  const report = await generateEarningsReport('TSM');
+
+  expect(report).toMatchObject({ earningsSummary: 'A beat.', estimatesAnalysis: 'Analysts expect growth.' });
+  expect(promptSent()).toContain('ANALYST ESTIMATES (not from the company');
+  expect(promptSent()).not.toMatch(/"guidance|Initiated|guidance raised|raised guidance/i);
+});
+
 it('gives the AI the year-ago quarter, net income and adjusted earnings by their own names', async () => {
   vi.mocked(complete).mockResolvedValue({ content: 'not the JSON asked for' } as never);
   vi.spyOn(yahooFinance, 'fundamentalsTimeSeries').mockResolvedValue(

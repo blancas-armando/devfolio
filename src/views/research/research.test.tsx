@@ -80,11 +80,11 @@ describe('EarningsReportView', () => {
       currentQuarterEps: 5.16, currentYearEps: 15.4, nextQuarterEps: null, nextYearEps: 19.25,
       currentQuarterRevenue: null, currentYearRevenue: null, numberOfAnalysts: null, currentQuarterEpsGrowth: null,
     },
-    kpis: [{ name: 'Capital spending', actual: 9.5, consensus: null, diff: null, comment: null, unit: '$M' }], guidance: [],
+    kpis: [{ name: 'Capital spending', actual: 9.5, consensus: null, diff: null, comment: null, unit: '$M' }],
     beatRate: null, consecutiveBeats: null,
     recentFilings: [{ accessionNumber: '1', filingDate: '2026-10-29', reportDate: '', form: '8-K', description: '8-K', primaryDocument: '', fileUrl: '', size: 1, items: ['2.02', '9.01'] }],
     latestEarningsRelease: null, keySections: [], recent8KItems: [],
-    earningsSummary: 'A summary.', performanceTrend: '', guidanceAnalysis: '', keyTakeaways: [], outlook: '',
+    earningsSummary: 'A summary.', performanceTrend: '', estimatesAnalysis: '', keyTakeaways: [], outlook: '',
   };
 
   it('has no track record without EPS data, and shows one with it', () => {
@@ -104,5 +104,11 @@ describe('EarningsReportView', () => {
     expect(lineWith(frame, 'Capital spending')).toContain('$9.5M');
     expect(lineWith(frame, '8-K')).toContain('Results of Operations (Earnings)');
     expect(isEvenBox(frame)).toBe(true);
+  });
+
+  it('shows what the AI says about the estimates as analyst estimates, not guidance', () => {
+    const frame = renderAt(80, <EarningsReportView report={{ ...report, estimatesAnalysis: 'Analysts expect growth.' }} />).lastFrame();
+    expect(frame).toMatch(/Analyst Estimates[^]*Year [^]*Analysts expect growth\./);
+    expect(frame).not.toContain('Guidance');
   });
 });
