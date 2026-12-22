@@ -12,6 +12,9 @@ export const CACHE_TTL = {
   news: 60_000,           // 1 minute - news feed
 } as const;
 
+/** The most companies `comps` compares with, to keep the table on one screen */
+export const MAX_PEERS = 10;
+
 // Demo data for first-time users
 export const DEMO_WATCHLIST = ['AAPL', 'NVDA', 'TSLA', 'MSFT', 'GOOGL'] as const;
 

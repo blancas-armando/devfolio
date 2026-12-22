@@ -68,6 +68,7 @@ import { RecallView } from '../views/chat/RecallView.js';
 import { getMarketBrief } from '../services/brief.js';
 import { getMarketPulse } from '../services/pulse.js';
 import { getComps } from '../services/comps.js';
+import { MAX_PEERS } from '../constants/index.js';
 import { getCompanyProfile, compareStocks, getNewsFeed, fetchArticleContent, getQuote, getQuotes, findUnknownSymbols, getEventsCalendar, MAX_NEWS_SYMBOLS } from '../services/market.js';
 import { getQuickTake } from '../services/quicktake.js';
 import { getRelatedStocks, runScreener, getAvailablePresets } from '../services/screener.js';
@@ -148,7 +149,6 @@ let lastComparison: { symbols: string[]; type: 'stocks' | 'etfs' } | null = null
 
 // More columns than this don't fit next to each other
 const MAX_STOCKS = 4;
-const MAX_PEERS = 10;
 const MAX_FUNDS = 3;
 
 const TRY_AGAIN = 'Check your connection and try again in a minute';
@@ -454,11 +454,11 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
     try {
       const comps = await getComps(symbol, ownPeers);
       if (!comps) {
-        show(createErrorBlock(`Symbol not found: ${symbol}`, ['Check the spelling']));
+        show(await createNothingFoundBlock(symbol, 'comps', `No figures for ${symbol} right now`));
         return;
       }
       const missing = ownPeers.filter(peer => !comps.peers.some(found => found.symbol === peer));
-      if (missing.length > 0) show(createErrorBlock(`Symbol not found: ${missing.join(', ')}`, ['Check the spelling']));
+      for (const peer of missing) show(await createNothingFoundBlock(peer, `comps ${symbol}`, `No figures for ${peer} right now`));
       if (comps.peers.length === 0) {
         show(createErrorBlock(`No similar companies found for ${symbol}`, [`Name some yourself: comps ${symbol} AAPL MSFT`, `For a fund: compare ${symbol} VTI`]));
         return;
@@ -481,7 +481,7 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
       const stocks = await compareStocks(stockCompareSymbols);
       const found = stocks.map(stock => stock.symbol);
       const missing = stockCompareSymbols.filter(symbol => !found.includes(symbol));
-      if (missing.length > 0) show(createErrorBlock(`Symbol not found: ${missing.join(', ')}`, ['Check the spelling']));
+      for (const name of missing) show(await createNothingFoundBlock(name, 's', `No figures for ${name} right now`));
       if (found.length < 2) return;
 
       lastComparison = { symbols: found, type: 'stocks' };
@@ -1460,7 +1460,7 @@ async function saveHolding({ symbol, shares, price }: NewHolding, signal: AbortS
   }
   signal.throwIfAborted();
   if (!quote) {
-    return createErrorBlock(`Symbol not found: ${symbol}`, ['Use the ticker symbol, like NFLX for Netflix. It was not saved.']);
+    return createUnknownSymbolBlock(symbol, `add ${shares}`, ` at ${price}`);
   }
 
   addHolding(symbol, shares, price);

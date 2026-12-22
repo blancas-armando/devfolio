@@ -193,6 +193,21 @@ export const tools = [
   {
     type: 'function' as const,
     function: {
+      name: 'get_comps',
+      description: 'Get the size, returns and valuation of a company next to similar companies, with the middle value of the peers',
+      parameters: {
+        type: 'object',
+        properties: {
+          symbol: { type: 'string', description: 'Stock ticker symbol' },
+          peers: { type: 'array', items: { type: 'string' }, description: 'Only when the user names the companies to compare with' },
+        },
+        required: ['symbol'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
       name: 'get_filings',
       description: 'List SEC filings with their dates. Says nothing about what is in them',
       parameters: {

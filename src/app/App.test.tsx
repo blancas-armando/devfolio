@@ -95,7 +95,7 @@ describe('holdings and watchlist', () => {
   });
 
   it('does not save a holding that has no such symbol or could not be checked', async () => {
-    expect(await run('add 5 shares of MSFTT at $420')).toContain('Symbol not found: MSFTT');
+    expect(await run('add 5 shares of MSFTT at $420')).toContain('No symbol MSFTT');
     vi.mocked(getQuote).mockRejectedValueOnce(new Error('offline'));
     expect(await run('add 5 MSFT at 420')).toContain('it was not saved');
     expect(getHoldings()).toEqual([]);

@@ -31,6 +31,20 @@ it('sends fundamentals without long lists or missing values', async () => {
   expect((await executeTool('compare_stocks', { symbols: ['AAPL', 'MSFT'] })).result).toEqual({ symbols: ['AAPL'], profiles: [expected] });
 });
 
+it('gives the AI the comps table the user would see, without empty columns', async () => {
+  const lender = {
+    ...profile, sector: 'Financial Services', currency: 'USD', marketCap: 9e11, ytdReturn: 1, oneYearReturn: 2, forwardPE: 14,
+    evToEbitda: null, ebitda: null, revenueGrowth: null, returnOnEquity: 17, dividendYield: 2,
+  };
+  vi.mocked(getCompanyProfile).mockImplementation(async symbol => ({ ...lender, symbol, priceToBook: symbol === 'JPM' ? 2 : 1 }));
+
+  const { result } = await executeTool('get_comps', { symbol: 'JPM', peers: ['BAC'] });
+  expect(result).toMatchObject({
+    company: { symbol: 'JPM', 'P/Book': '2.0x' }, peerMedian: { 'P/Book': '1.0x' }, summary: 'JPM trades at 2.0x P/Book, 100% above the peer median.',
+  });
+  expect(JSON.stringify(result)).not.toContain('"Growth"');
+});
+
 it('looks up options and crypto, and says when there is nothing', async () => {
   vi.mocked(getCryptoQuote).mockResolvedValueOnce({ symbol: 'BTC', price: 90000, marketCap: null } as CryptoQuote);
   expect((await executeTool('get_crypto', { symbol: 'btc' })).result).toEqual({ symbol: 'BTC', price: 90000 });

@@ -6,6 +6,7 @@
  */
 
 import { z } from 'zod';
+import { MAX_PEERS } from '../constants/index.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Base Schemas
@@ -63,6 +64,11 @@ export const toolSchemas = {
 
   lookup_etf: z.object({
     symbol: symbolSchema,
+  }),
+
+  get_comps: z.object({
+    symbol: symbolSchema,
+    peers: z.array(symbolSchema).max(MAX_PEERS).nullish(),
   }),
 
   get_filings: z.object({
