@@ -41,7 +41,7 @@ export class OpenAIProvider implements AIProvider {
       if (!this.apiKey) {
         throw new Error('OpenAI API key not configured');
       }
-      this.client = new OpenAI({ apiKey: this.apiKey });
+      this.client = new OpenAI({ apiKey: this.apiKey, maxRetries: 0 });
     }
     return this.client;
   }
@@ -64,7 +64,7 @@ export class OpenAIProvider implements AIProvider {
         function: t.function,
       })),
       tool_choice: request.tools ? (request.toolChoice ?? 'auto') : undefined,
-    });
+    }, { signal: request.signal });
 
     const choice = response.choices[0];
     const toolCalls: AIToolCall[] = [];
@@ -108,7 +108,7 @@ export class OpenAIProvider implements AIProvider {
       reasoning_effort: 'none',
       temperature: request.temperature ?? 0.3,
       stream: true,
-    });
+    }, { signal: request.signal });
 
     for await (const chunk of stream) {
       const content = chunk.choices[0]?.delta?.content;

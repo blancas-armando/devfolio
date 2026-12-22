@@ -35,6 +35,8 @@ export interface AICompletionRequest {
   tools?: AITool[];
   toolChoice?: 'auto' | 'none' | 'required';
   responseFormat?: 'text' | 'json';
+  /** Stops the request when the user cancels */
+  signal?: AbortSignal;
 }
 
 export interface AIUsage {
@@ -89,9 +91,10 @@ export interface AIProvider {
   estimateCost(promptTokens: number, completionTokens: number, model?: string): number;
 }
 
-export type ProviderName = 'groq' | 'openai' | 'anthropic' | 'ollama';
+export type ProviderName = 'chatgpt' | 'groq' | 'openai' | 'anthropic' | 'ollama';
 
 export const PROVIDER_LABELS: Record<ProviderName, string> = {
+  chatgpt: 'ChatGPT',
   groq: 'Groq',
   openai: 'OpenAI',
   anthropic: 'Anthropic',

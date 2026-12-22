@@ -7,12 +7,16 @@
 
 import React from 'react';
 import { Box as InkBox, Text } from 'ink';
-import { logoLines, logoCompactLines, tagline, decorative } from '../../design/ascii-logo.js';
+import { logoLines, logoCompactLines, tagline } from '../../design/ascii-logo.js';
 import { palette } from '../../design/tokens.js';
-import { width as widthConstants } from '../../design/spacing.js';
+import { useWindowSize } from '../../design/useWindowSize.js';
+
+// Room for the large logo, the tips and the input box
+const FULL_LOGO_ROWS = 34;
+const FULL_LOGO_COLUMNS = Math.max(...logoLines.map(line => line.length));
 
 export interface WelcomeScreenProps {
-  /** Use compact logo for smaller terminals */
+  /** Always use the small logo; it is also used when the window is small */
   compact?: boolean;
   /** Show tips */
   showTips?: boolean;
@@ -28,7 +32,9 @@ export function WelcomeScreen({
   version,
   hasAI = true,
 }: WelcomeScreenProps): React.ReactElement {
-  const logo = compact ? logoCompactLines : logoLines;
+  const { columns, rows } = useWindowSize();
+  const isSmallWindow = rows < FULL_LOGO_ROWS || columns < FULL_LOGO_COLUMNS;
+  const logo = compact || isSmallWindow ? logoCompactLines : logoLines;
 
   return (
     <InkBox flexDirection="column" alignItems="center" marginTop={1}>
@@ -65,7 +71,7 @@ export function WelcomeScreen({
             <TipItem number={3}>
               {hasAI
                 ? 'Ask anything about markets in natural language'
-                : <>Type <Cmd>setup</Cmd> to add an AI key, then ask anything</>}
+                : <>Type <Cmd>setup</Cmd> to connect AI, then ask anything</>}
             </TipItem>
             <TipItem number={4}>
               <Cmd>help</Cmd> for all commands

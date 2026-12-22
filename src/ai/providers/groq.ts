@@ -51,7 +51,7 @@ export class GroqProvider implements AIProvider {
       if (!this.apiKey) {
         throw new Error('Groq API key not configured');
       }
-      this.client = new Groq({ apiKey: this.apiKey });
+      this.client = new Groq({ apiKey: this.apiKey, maxRetries: 0 });
     }
     return this.client;
   }
@@ -69,7 +69,7 @@ export class GroqProvider implements AIProvider {
       ...reasoningParams(request.maxTokens),
       tools: request.tools as Groq.Chat.ChatCompletionTool[] | undefined,
       tool_choice: request.tools ? (request.toolChoice ?? 'auto') : undefined,
-    });
+    }, { signal: request.signal });
 
     const choice = response.choices[0];
     const toolCalls: AIToolCall[] = [];
@@ -109,7 +109,7 @@ export class GroqProvider implements AIProvider {
       temperature: request.temperature ?? 0.3,
       ...reasoningParams(request.maxTokens),
       stream: true,
-    });
+    }, { signal: request.signal });
 
     for await (const chunk of stream) {
       const content = chunk.choices[0]?.delta?.content;

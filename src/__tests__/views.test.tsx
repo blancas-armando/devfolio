@@ -257,9 +257,9 @@ describe('View Components', () => {
       expect(lastFrame()).toContain('AI-Powered');
     });
 
-    it('points to setup when there is no AI key', () => {
+    it('points to setup when no AI is connected', () => {
       const { lastFrame } = render(<WelcomeScreen hasAI={false} />);
-      expect(lastFrame()).toContain('Type setup to add an AI key');
+      expect(lastFrame()).toContain('Type setup to connect AI');
     });
   });
 });

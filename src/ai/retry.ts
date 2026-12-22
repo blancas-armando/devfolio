@@ -17,8 +17,22 @@ export const DEFAULT_RETRY_CONFIG: RetryConfig = {
   backoffMultiplier: 2,
 };
 
-const sleep = (ms: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, ms));
+/** Longer than this and it is kinder to say how long to wait than to keep someone waiting */
+const LONGEST_WAIT_MS = 15_000;
+
+const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+  });
+
+/** How many seconds the provider asks to wait, if it says */
+export function getRetryAfter(error: unknown): number | null {
+  const { headers } = error as { headers?: Headers | Record<string, string> };
+  const value = headers instanceof Headers ? headers.get('retry-after') : headers?.['retry-after'];
+  const seconds = value ? Number(value) : NaN;
+  return seconds >= 0 ? seconds : null;
+}
 
 /**
  * Check if an error is retryable (network issues, rate limits, server errors)
@@ -34,6 +48,7 @@ function isRetryableError(error: Error): boolean {
   // Network errors - retryable
   if (
     msg.includes('network') ||
+    msg.includes('connection error') ||
     msg.includes('timeout') ||
     msg.includes('econnrefused') ||
     msg.includes('econnreset') ||
@@ -41,6 +56,9 @@ function isRetryableError(error: Error): boolean {
   ) {
     return true;
   }
+
+  // The model wrote a tool request its provider couldn't read, which rarely happens twice
+  if (msg.includes('tool_use_failed')) return true;
 
   // Server errors (5xx) - retryable
   if (msg.includes('500') || msg.includes('502') || msg.includes('503') || msg.includes('504')) {
@@ -66,7 +84,8 @@ function isRetryableError(error: Error): boolean {
 export async function withRetry<T>(
   fn: () => Promise<T>,
   config: RetryConfig = DEFAULT_RETRY_CONFIG,
-  shouldRetry: (error: Error) => boolean = isRetryableError
+  shouldRetry: (error: Error) => boolean = isRetryableError,
+  signal?: AbortSignal
 ): Promise<T> {
   let lastError: Error | null = null;
   let delay = config.initialDelayMs;
@@ -82,9 +101,11 @@ export async function withRetry<T>(
         throw lastError;
       }
 
-      // Wait before retry with jitter to avoid thundering herd
-      const jitter = Math.random() * 100;
-      await sleep(delay + jitter);
+      // Wait as long as asked, or with jitter to avoid thundering herd
+      const seconds = getRetryAfter(error);
+      const wait = seconds === null ? delay + Math.random() * 100 : seconds * 1000;
+      if (wait > LONGEST_WAIT_MS) throw lastError;
+      await sleep(wait, signal);
 
       // Exponential backoff capped at max delay
       delay = Math.min(delay * config.backoffMultiplier, config.maxDelayMs);
