@@ -326,7 +326,9 @@ export async function getCompanyProfile(
 
     // Fetch historical prices, performance returns and cash flow
     const [historicalDataWithDates, perfReturns, cashFlow] = await Promise.all([
-      getHistoricalDataWithDates(symbol, days),
+      timeframe && timeframe in INTRADAY_SESSIONS
+        ? getIntradayPrices(symbol, INTRADAY_SESSIONS[timeframe])
+        : getHistoricalDataWithDates(symbol, days),
       getPerformanceReturns(symbol),
       getTrailingCashFlow(symbol),
     ]);
@@ -476,6 +478,24 @@ export async function getHistoricalDataWithDates(
   }
 }
 
+/** Trading days in the charts too short for one price a day */
+const INTRADAY_SESSIONS: Record<string, number> = { '1d': 1, '5d': 5 };
+
+/** A price every five minutes over the last trading days */
+async function getIntradayPrices(symbol: string, sessions: number): Promise<HistoricalDataPoint[]> {
+  try {
+    const chart = await yahooFinance.chart(symbol, {
+      // Long enough for five trading days over weekends and a holiday
+      period1: new Date(Date.now() - 10 * DAY_MS),
+      interval: '5m',
+      includePrePost: false,
+    });
+    return lastSessions(chart, sessions).map(({ time, price }) => ({ date: time, close: price }));
+  } catch {
+    return [];
+  }
+}
+
 export async function getHistoricalDataBatch(
   symbols: string[],
   days: number = HISTORICAL_DAYS
@@ -607,11 +627,17 @@ export interface IntradayData {
   };
 }
 
-/** Only the bars of the newest trading day, in the exchange's own time zone */
-function lastSession(bars: IntradayBar[], gmtOffsetSeconds: number): IntradayBar[] {
-  const day = ({ time }: IntradayBar): string => exchangeTime(time, gmtOffsetSeconds).toISOString().slice(0, 10);
-  const newest = bars.at(-1);
-  return newest ? bars.filter(bar => day(bar) === day(newest)) : [];
+type IntradayChart = {
+  quotes: Array<{ date: Date; close: number | null; volume: number | null }>;
+  meta: { gmtoffset: number };
+};
+
+/** Only the bars of the newest trading days, in the exchange's own time zone */
+function lastSessions({ quotes, meta }: IntradayChart, count: number): IntradayBar[] {
+  const bars = quotes.flatMap(q => (q.close != null ? [{ time: q.date, price: q.close, volume: q.volume ?? 0 }] : []));
+  const day = ({ time }: IntradayBar): string => exchangeTime(time, meta.gmtoffset).toISOString().slice(0, 10);
+  const newest = [...new Set(bars.map(day))].slice(-count);
+  return bars.filter(bar => newest.includes(day(bar)));
 }
 
 /** Yahoo's PREPRE and POSTPOST are the hours of the night, when nothing trades */
@@ -656,10 +682,7 @@ export async function getIntradayData(symbol: string): Promise<IntradayData | nu
     const price = quoteResult.price;
     const summary = quoteResult.summaryDetail;
 
-    const bars = lastSession(
-      chartResult.quotes.flatMap(q => (q.close != null ? [{ time: q.date, price: q.close, volume: q.volume ?? 0 }] : [])),
-      meta.gmtoffset
-    );
+    const bars = lastSessions(chartResult, 1);
 
     // Calculate VWAP (Volume Weighted Average Price)
     let vwapNumerator = 0;
@@ -864,15 +887,32 @@ export async function getPerformanceReturnsBatch(
 // Search
 // ═══════════════════════════════════════════════════════════════════════════
 
-export async function searchSymbol(query: string): Promise<string[]> {
+export type SymbolMatch = { symbol: string; name: string };
+type YahooMatch = { symbol: string; quoteType: string; longname?: string; shortname?: string };
+
+const MAX_MATCHES = 3;
+
+/** Bonds and preferred shares such as F-PD, which share the company's name */
+const isPreferredShare = (symbol: string): boolean => /-P[A-Z]?$/.test(symbol);
+
+/** The best matches for a company name or a misspelled symbol, best first; none when Yahoo can't be reached */
+export async function searchSymbol(query: string): Promise<SymbolMatch[]> {
   try {
-    const results = await yahooFinance.search(query);
-    return results.quotes
-      .filter((q): q is typeof q & { quoteType: string; symbol: string } =>
-        'quoteType' in q && 'symbol' in q && q.quoteType === 'EQUITY'
-      )
-      .map((q) => q.symbol)
-      .slice(0, 5);
+    const { quotes } = await yahooFinance.search(query, {
+      newsCount: 0,
+      enableFuzzyQuery: !query.includes(' '), // Finds typos, but almost anything for several words
+    });
+    const matches = quotes
+      .filter((quote): quote is typeof quote & YahooMatch => 'quoteType' in quote && quote.quoteType !== 'OPTION')
+      .filter(({ symbol }) => symbol !== query.toUpperCase() && !isPreferredShare(symbol));
+    if (matches.length === 0) return [];
+
+    // After Tesla itself come funds, futures and foreign listings of Tesla, which only distract
+    const [best] = matches;
+    return matches
+      .filter(match => match.quoteType === best.quoteType && (best.symbol.includes('.') || !match.symbol.includes('.')))
+      .slice(0, MAX_MATCHES)
+      .map(({ symbol, longname, shortname }) => ({ symbol, name: longname ?? shortname ?? symbol }));
   } catch {
     return [];
   }
@@ -1147,9 +1187,12 @@ export interface NewsArticle {
   symbols: string[];
 }
 
+/** Yahoo needs one request per symbol, so news covers no more than this many */
+export const MAX_NEWS_SYMBOLS = 5;
+
 export async function getNewsFeed(symbols: string[] = []): Promise<NewsArticle[]> {
   // Yahoo tags the day's market stories with the Dow; under SPY it mostly has retirement and fund advice
-  const queries = symbols.length > 0 ? symbols.slice(0, 5) : ['^DJI'];
+  const queries = symbols.length > 0 ? symbols.slice(0, MAX_NEWS_SYMBOLS) : ['^DJI'];
   const cacheKey = `news:${queries.join(',')}`;
   const cached = getCached<NewsArticle[]>(cacheKey);
   if (cached) return cached;

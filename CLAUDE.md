@@ -108,7 +108,7 @@ src/
 | `cs <S1> <S2>...` | Compare stocks |
 | `filings <SYM>` | List SEC filings (10-K, 10-Q, 8-K) |
 | `filing <N>` | Read SEC filing |
-| `news [SYM]` | Market or stock news with sentiment |
+| `news [SYM]` | Market or stock news; `news watchlist` or `news portfolio` for your own |
 | `read <N>` | Read article |
 | `w`, `watchlist` | View watchlist with events |
 | `p`, `portfolio` | View portfolio |

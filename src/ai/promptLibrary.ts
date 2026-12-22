@@ -443,52 +443,6 @@ ${buildOutputSection()}`;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// NEWS SENTIMENT PROMPT
-// ═══════════════════════════════════════════════════════════════════════════════
-
-export function buildSentimentPrompt(newsData: string, context: string): string {
-  return `${buildBaseContext()}
-
-TASK: Analyze sentiment of these headlines.
-
-CONTEXT: ${context}
-
-HEADLINES:
-${newsData}
-
-SENTIMENT SCALE:
-- very_bullish (+80 to +100): Overwhelmingly positive, strong tailwinds
-- bullish (+40 to +79): More positive than negative
-- neutral (-39 to +39): Mixed or balanced
-- bearish (-79 to -40): More negative than positive
-- very_bearish (-100 to -80): Overwhelmingly negative
-
-RESPONSE SCHEMA:
-{
-  "overallSentiment": "very_bullish | bullish | neutral | bearish | very_bearish",
-  "sentimentScore": "number -100 to +100",
-  "dominantThemes": ["string", "string", "string"],
-  "summary": "string - 1-2 sentences on what news flow suggests",
-  "topBullish": "string - most positive headline, or null if none",
-  "topBearish": "string - most concerning headline, or null if none",
-  "marketMood": "string - 2-3 word descriptor"
-}
-
-EXAMPLE:
-{
-  "overallSentiment": "bullish",
-  "sentimentScore": 62,
-  "dominantThemes": ["AI investment acceleration", "Strong earnings season", "Fed rate cut hopes"],
-  "summary": "News flow constructive with AI and earnings driving optimism. Fed commentary adding tailwind. No major concerns in headlines.",
-  "topBullish": "NVDA announces $25B datacenter expansion, citing unprecedented AI demand",
-  "topBearish": "Regional bank warns of commercial real estate losses in Q4",
-  "marketMood": "cautious optimism"
-}
-
-${buildOutputSection()}`;
-}
-
-// ═══════════════════════════════════════════════════════════════════════════════
 // PORTFOLIO ADVISOR PROMPT
 // ═══════════════════════════════════════════════════════════════════════════════
 

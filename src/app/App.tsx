@@ -18,6 +18,8 @@ import type { AppAction, ErrorOutputBlock, OutputBlock } from './types.js';
 import {
   containsApiKey,
   COUNT_HELP,
+  freeCommandsFor,
+  isPriceAlert,
   type NewHolding,
   isSentence,
   parseCount,
@@ -27,6 +29,7 @@ import {
   PULSE_HELP,
   withoutWatchlistPhrase,
 } from './parse.js';
+import { createNothingFoundBlock, createUnknownSymbolBlock, findCompanyInLine } from './unknownSymbol.js';
 import { POPULAR_SYMBOLS } from '../components/input/completions.js';
 import { describeDatabaseError } from '../db/index.js';
 import { addToHistory, getHistory } from '../db/history.js';
@@ -61,7 +64,7 @@ import { RecallView } from '../views/chat/RecallView.js';
 // Data Services
 import { getMarketBrief } from '../services/brief.js';
 import { getMarketPulse } from '../services/pulse.js';
-import { getCompanyProfile, compareStocks, getNewsFeed, fetchArticleContent, getQuote, getQuotes, findUnknownSymbols, getEventsCalendar } from '../services/market.js';
+import { getCompanyProfile, compareStocks, getNewsFeed, fetchArticleContent, getQuote, getQuotes, findUnknownSymbols, getEventsCalendar, MAX_NEWS_SYMBOLS } from '../services/market.js';
 import { getQuickTake } from '../services/quicktake.js';
 import { getRelatedStocks, runScreener, getAvailablePresets } from '../services/screener.js';
 import { generateResearchReport } from '../services/research.js';
@@ -103,7 +106,7 @@ import { getWatchlist, addToWatchlist, removeFromWatchlist } from '../db/watchli
 import { addHolding, getHoldings, getPortfolio, removeHoldingsOf } from '../db/portfolio.js';
 import { getPulseConfig, updatePulseConfig } from '../db/config.js';
 import { getAllPreferences, deletePreference, clearAllPreferences } from '../db/preferences.js';
-import { getRecentMessages, searchMessages, getAllSessions, getAllTrackedSymbols } from '../db/memory.js';
+import { getRecentMessages, searchMessages, getAllSessions, getAllTrackedSymbols, extractSymbolsFromText } from '../db/memory.js';
 import { formatMoney } from '../utils/format.js';
 import { findSimilarCommands, KNOWN_COMMANDS, isNaturalLanguageInput } from '../utils/fuzzy.js';
 
@@ -153,6 +156,21 @@ function createFailureBlock(message: string, error: unknown): ErrorOutputBlock {
   if (error instanceof AIProviderError) return createErrorBlock(error.message, undefined, ['setup']);
   if (error instanceof Error && error.message === SEC_OUTAGE) return createErrorBlock(SEC_OUTAGE);
   return createErrorBlock(message, [TRY_AGAIN]);
+}
+
+/** The symbols "news watchlist" and "news portfolio" stand for; undefined for anything else */
+function getOwnSymbols(list: string | undefined): string[] | undefined {
+  if (list === 'watchlist') return getWatchlist();
+  if (list === 'portfolio') return getHoldings().map(holding => holding.symbol);
+  return undefined;
+}
+
+/** The symbols in a question. Lowercase words count only when they're familiar and not too short to be a word. */
+function findSymbols(question: string): string[] {
+  const familiar = splitList(question.toLowerCase())
+    .map(word => word.replace(/[?!.:;]+$/, ''))
+    .filter(word => word.length > 2 && isFamiliarSymbol(toSymbol(word)));
+  return [...new Set([...extractSymbolsFromText(question), ...familiar.map(toSymbol)])];
 }
 
 /** Symbols that are surely meant as symbols, even in lowercase */
@@ -287,7 +305,7 @@ function AppInner({ version, onSetup }: AppProps): React.ReactElement {
         <ProcessingIndicator operation={state.processing.currentOperation || 'Processing...'} />
       )}
       <InkBox marginTop={1} />
-      <CommandInput onSubmit={handleSubmit} disabled={state.processing.isProcessing} modelName={modelName} showBorder={true} showHints={true} width="terminal" />
+      <CommandInput onSubmit={handleSubmit} disabled={state.processing.isProcessing} modelName={modelName} showBorder={true} showHints={true} width="terminal" placeholder={isAIAvailable() ? undefined : 'Type a command, like s AAPL'} />
     </InkBox>
   );
 }
@@ -310,6 +328,15 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
   const holdingsToRemove = parseHoldingRemoval(originalCommand);
   if (holdingsToRemove) {
     show('problem' in holdingsToRemove ? createErrorBlock(holdingsToRemove.problem) : removeHoldings(holdingsToRemove));
+    return;
+  }
+
+  if (isPriceAlert(originalCommand)) {
+    const [symbol = 'NVDA'] = findSymbols(originalCommand);
+    show(createErrorBlock("DevFolio can't alert you at a price you choose, so nothing was set", [
+      'It can report drops of 5%, jumps of 8% and upcoming earnings of the stocks you watch or own',
+      'It checks them while the app is open and sends alerts to a webhook',
+    ], [`add ${symbol}`, 'alert webhook add <url>', `live ${symbol}`]));
     return;
   }
 
@@ -387,7 +414,7 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
         getRelatedStocks(stockCmd.symbol),
       ]);
       if (!profile) {
-        dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock(`Symbol not found: ${stockCmd.symbol}`, ['Check the symbol is valid']) });
+        show(await createNothingFoundBlock(stockCmd.symbol, 's', `No price for ${stockCmd.symbol} right now`));
         return;
       }
       // Fetch quick take and logo in parallel (logo uses website from profile)
@@ -426,11 +453,17 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
 
   // News
   if (cmd === 'n' || cmd === 'news') {
-    const symbols = parts.length > 1 ? splitList(parts.slice(1).join(' ')).map(toSymbol) : undefined;
+    const ownSymbols = getOwnSymbols(parts[1]);
+    if (ownSymbols?.length === 0) {
+      show(createErrorBlock(`Your ${parts[1]} is empty`, undefined, [parts[1] === 'watchlist' ? 'add AAPL' : 'add 10 AAPL at 150']));
+      return;
+    }
+    const requested = [...new Set(ownSymbols ?? splitList(parts.slice(1).join(' ')).map(toSymbol))];
+    const symbols = requested.slice(0, MAX_NEWS_SYMBOLS);
     try {
       const articles = await getNewsFeed(symbols);
       lastNewsArticles = articles;
-      show(createComponentBlock(<NewsFeed articles={articles} symbols={symbols} />));
+      show(createComponentBlock(<NewsFeed articles={articles} symbols={symbols} leftOut={requested.slice(MAX_NEWS_SYMBOLS)} />));
     } catch (error) {
       show(createFailureBlock('Failed to load news', error));
     }
@@ -511,12 +544,7 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
       show(createTextBlock(`Added ${added.join(', ')} to watchlist${note}`, 'success'));
     }
     if (alreadyThere.length > 0) show(createTextBlock(`Already on your watchlist: ${alreadyThere.join(', ')}`, 'info'));
-    if (unknown.length > 0) {
-      show(createErrorBlock(`Symbol not found: ${unknown.join(', ').toUpperCase()}`, [
-        'Use the ticker symbol, like NFLX for Netflix. It was not added.',
-        'For shares you own: add 10 AAPL at 150',
-      ]));
-    }
+    for (const name of unknown) show(await createUnknownSymbolBlock(name, 'add'));
     return;
   }
 
@@ -566,7 +594,7 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
   if (reportSymbol) {
     const report = await generateResearchReport(reportSymbol);
     if (!report) {
-      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock(`Could not generate report for ${reportSymbol}`, ['Check the symbol']) });
+      show(await createNothingFoundBlock(reportSymbol, cmd, `No data for a report on ${reportSymbol}`));
       return;
     }
     dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<ResearchReportView report={report} />) });
@@ -579,7 +607,7 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
     try {
       const report = await generateEarningsReport(earningsSymbol);
       if (!report) {
-        dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock(`Could not generate earnings report for ${earningsSymbol}`, ['Check the symbol']) });
+        show(await createNothingFoundBlock(earningsSymbol, cmd, `No earnings for ${earningsSymbol}`));
         return;
       }
       dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<EarningsReportView report={report} />) });
@@ -804,6 +832,11 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
         getRecentFilings(symbol),
         getCompanyInfo(symbol),
       ]);
+      if (!companyInfo) {
+        const name = parts.slice(1).join(' ');
+        show(await createNothingFoundBlock(name, cmd, `The SEC has no filings for ${symbol}. It covers companies listed in the US.`));
+        return;
+      }
       lastFilings = filings.map(f => ({ symbol, type: f.form, date: f.filingDate, url: f.fileUrl, description: f.description }));
       lastFilingsSymbol = symbol;
       dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<FilingsListView symbol={symbol} filings={filings} companyInfo={companyInfo} />) });
@@ -839,7 +872,7 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
   if (whySymbol) {
     const explanation = await explainMovement(whySymbol);
     if (!explanation) {
-      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock(`Could not analyze movement for ${whySymbol}`, ['Check the symbol']) });
+      show(await createNothingFoundBlock(whySymbol, cmd, `No price for ${whySymbol} right now`));
       return;
     }
     dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<WhyExplanationView explanation={explanation} />) });
@@ -852,7 +885,7 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
     try {
       const statements = await getFinancialStatements(financialsResult.symbol, financialsResult.period);
       if (!statements) {
-        dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock(`Could not fetch financials for ${financialsResult.symbol}`, ['Check the symbol']) });
+        show(await createNothingFoundBlock(financialsResult.symbol, cmd, `No financial statements for ${financialsResult.symbol}`));
         return;
       }
       dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<FinancialsView statements={statements} statementType={financialsResult.type} />) });
@@ -868,7 +901,7 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
     try {
       const analysis = await getHistoricalAnalysis(historyResult.symbol, historyResult.period);
       if (!analysis) {
-        dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock(`Could not fetch history for ${historyResult.symbol}`, ['Check the symbol']) });
+        show(await createNothingFoundBlock(historyResult.symbol, cmd, `No history for ${historyResult.symbol}`));
         return;
       }
       dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<HistoryView analysis={analysis} />) });
@@ -883,28 +916,22 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
     const symbol = parts[1] ? toSymbol(parts[1]) : undefined;
     const expiry = parts[2];
     if (!symbol || (expiry && !/^\d{4}-\d{2}-\d{2}$/.test(expiry))) {
-      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock('Usage: options AAPL, or chain AAPL 2027-01-15') });
+      show(await findCompanyInLine(originalCommand) ?? createErrorBlock('Usage: options AAPL, or chain AAPL 2027-01-15'));
       return;
     }
 
     if (cmd === 'options') {
       const overview = await getOptionsOverview(symbol);
-      dispatch({
-        type: 'APPEND_OUTPUT',
-        block: overview
-          ? createComponentBlock(<OptionsOverviewView overview={overview} />)
-          : createErrorBlock(`No options found for ${symbol}`, ['Check the symbol. Not every stock has options.']),
-      });
+      show(overview
+        ? createComponentBlock(<OptionsOverviewView overview={overview} />)
+        : await createNothingFoundBlock(symbol, cmd, `${symbol} has no options`));
       return;
     }
 
     const chain = await getOptionsChain(symbol, expiry);
-    dispatch({
-      type: 'APPEND_OUTPUT',
-      block: chain
-        ? createComponentBlock(<OptionsChainView chain={chain} />)
-        : createErrorBlock(`No options found for ${symbol}`, ['Check the symbol. Not every stock has options.']),
-    });
+    show(chain
+      ? createComponentBlock(<OptionsChainView chain={chain} />)
+      : await createNothingFoundBlock(symbol, cmd, `${symbol} has no options`));
     return;
   }
 
@@ -1388,6 +1415,12 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
   // Check if this looks like natural language before suggesting commands
   // This prevents "why is tech up?" from being treated as a typo of "why" command
   if (!isNaturalLanguageInput(originalCommand)) {
+    const company = await findCompanyInLine(originalCommand);
+    if (company) {
+      show(company);
+      return;
+    }
+
     // A real command that got this far is missing something
     const usage = usageFor(cmd);
     if (usage.length > 0) {
@@ -1402,7 +1435,7 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
       show(createTextBlock(
         `Unknown command "${cmd}". Did you mean: ${suggestions.join(', ')}?\n` +
         stockHint +
-        `Or type your question in natural language for AI assistance.`,
+        (isAIAvailable() ? 'Or type your question in natural language for AI assistance.' : 'Type help to see every command.'),
         'warning'
       ));
       return;
@@ -1445,7 +1478,19 @@ function removeHoldings(symbols: string[]): OutputBlock {
 const formatShares = (shares: number): string => shares.toLocaleString('en-US', { maximumFractionDigits: 8 });
 
 async function askAI(question: string, dispatch: Dispatch, signal: AbortSignal): Promise<void> {
-  const response = await chat(question, { signal });
+  let response;
+  try {
+    response = await chat(question, { signal });
+  } catch (error) {
+    if (isAIAvailable() || !(error instanceof AIProviderError)) throw error;
+    const freeCommands = freeCommandsFor(findSymbols(question)).join(', ');
+    dispatch({
+      type: 'APPEND_OUTPUT',
+      block: await findCompanyInLine(question)
+        ?? createErrorBlock(error.message, [`Without AI, try: ${freeCommands}`], ['setup']),
+    });
+    return;
+  }
   dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<AnswerText text={response.message} />) });
 
   // Show AI learning transparency - what preferences were learned

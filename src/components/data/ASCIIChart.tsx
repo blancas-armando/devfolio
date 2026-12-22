@@ -39,6 +39,9 @@ const BLOCKS = [' ', '\u2581', '\u2582', '\u2583', '\u2584', '\u2585', '\u2586',
 
 // Format date for x-axis label
 function formatDateLabel(date: Date, totalDays: number): string {
+  if (totalDays <= 1) {
+    return date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  }
   if (totalDays > 90) {
     return date.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
   }

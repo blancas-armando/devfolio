@@ -30,6 +30,11 @@ describe('ASCIIChart', () => {
     expect(lastFrame().split('\n')[0]).toMatch(/\$200 ┤ +╭$/);
   });
 
+  it('shows times for a single day', () => {
+    const data = [100, 101, 102].map((value, i) => ({ date: new Date(2026, 11, 22, 9 + i, 30), value }));
+    expect(renderAt(80, <ASCIIChart data={data} />).lastFrame()).toMatch(/9:30 AM +11:30 AM/);
+  });
+
   it('gives a cheap stock a different label on every line', () => {
     const { lastFrame } = renderAt(80, <ASCIIChart data={dailyPrices([1.4, 1.9, 2.1, 1.6])} />);
     const labels = axisLabels(lastFrame());
