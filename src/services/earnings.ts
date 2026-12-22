@@ -55,15 +55,6 @@ export interface KPIMetric {
   unit: string;             // e.g., "%", "$B", "M users"
 }
 
-export interface GuidanceMetric {
-  metric: string;
-  current: number | string | null;
-  guidance: number | string | null;
-  priorGuidance: number | string | null;
-  change: string | null;    // Raised/Lowered/Maintained
-  unit: string;
-}
-
 export interface EarningsEstimates {
   currentQuarterEps: number | null;
   currentYearEps: number | null;
@@ -94,9 +85,6 @@ export interface EarningsReport {
   // KPIs
   kpis: KPIMetric[];
 
-  // Guidance
-  guidance: GuidanceMetric[];
-
   // Beat/Miss Analysis, null when there are no earnings per share to compare
   beatRate: number | null;
   avgSurprise: number | null;
@@ -111,7 +99,7 @@ export interface EarningsReport {
   // AI Analysis
   earningsSummary: string;
   performanceTrend: string;
-  guidanceAnalysis: string;
+  estimatesAnalysis: string;
   keyTakeaways: string[];
   outlook: string;
 }
@@ -119,11 +107,10 @@ export interface EarningsReport {
 interface EarningsAnalysisResponse {
   earningsSummary: string;
   performanceTrend: string;
-  guidanceAnalysis: string;
+  estimatesAnalysis: string;
   keyTakeaways: string[];
   outlook: string;
   kpis: KPIMetric[];
-  guidance: GuidanceMetric[];
 }
 
 function isEarningsAnalysisResponse(obj: unknown): obj is EarningsAnalysisResponse {
@@ -132,11 +119,10 @@ function isEarningsAnalysisResponse(obj: unknown): obj is EarningsAnalysisRespon
   return (
     typeof o.earningsSummary === 'string' &&
     typeof o.performanceTrend === 'string' &&
-    typeof o.guidanceAnalysis === 'string' &&
+    typeof o.estimatesAnalysis === 'string' &&
     Array.isArray(o.keyTakeaways) &&
     typeof o.outlook === 'string' &&
-    Array.isArray(o.kpis) &&
-    Array.isArray(o.guidance)
+    Array.isArray(o.kpis)
   );
 }
 
@@ -306,11 +292,10 @@ async function generateEarningsAnalysis(
 ): Promise<{
   earningsSummary: string;
   performanceTrend: string;
-  guidanceAnalysis: string;
+  estimatesAnalysis: string;
   keyTakeaways: string[];
   outlook: string;
   kpis: KPIMetric[];
-  guidance: GuidanceMetric[];
 }> {
   // Format earnings data for prompt
   const total = (value: number | null): string => formatLargeMoney(value, profile?.financialCurrency);
@@ -336,7 +321,7 @@ Quarter ended ${q.quarter}:
 
 TRACK RECORD: ${beatRate !== null ? `${beatRate.toFixed(0)}% beat rate, ${formatPercentValue(avgSurprise)} avg surprise` : 'N/A'}
 
-FORWARD ESTIMATES:
+ANALYST ESTIMATES (not from the company):
 - Current Q EPS: ${eps(estimates.currentQuarterEps)}
 - Current Y EPS: ${eps(estimates.currentYearEps)}
 - Current Q Rev: ${total(estimates.currentQuarterRevenue)}
@@ -367,22 +352,20 @@ ${keySections.length > 0 ? `FILING EXCERPTS:\n${keySections.map(s => `${s.title}
     return {
       earningsSummary: result.data.earningsSummary,
       performanceTrend: result.data.performanceTrend,
-      guidanceAnalysis: result.data.guidanceAnalysis,
+      estimatesAnalysis: result.data.estimatesAnalysis,
       keyTakeaways: result.data.keyTakeaways,
       outlook: result.data.outlook,
       kpis: result.data.kpis,
-      guidance: result.data.guidance,
     };
   } catch (error) {
     // Say why once; the report leaves out sections with no text
     return {
       earningsSummary: error instanceof AIProviderError ? error.message : 'Unable to generate analysis',
       performanceTrend: '',
-      guidanceAnalysis: '',
+      estimatesAnalysis: '',
       keyTakeaways: [],
       outlook: '',
       kpis: [],
-      guidance: [],
     };
   }
 }
@@ -459,7 +442,6 @@ export async function generateEarningsReport(symbol: string): Promise<EarningsRe
       estimates: earningsData.estimates,
       epsCurrency,
       kpis: analysis.kpis,
-      guidance: analysis.guidance,
       beatRate,
       avgSurprise,
       consecutiveBeats,
@@ -469,7 +451,7 @@ export async function generateEarningsReport(symbol: string): Promise<EarningsRe
       recent8KItems,
       earningsSummary: analysis.earningsSummary,
       performanceTrend: analysis.performanceTrend,
-      guidanceAnalysis: analysis.guidanceAnalysis,
+      estimatesAnalysis: analysis.estimatesAnalysis,
       keyTakeaways: analysis.keyTakeaways,
       outlook: analysis.outlook,
     };

@@ -3,6 +3,7 @@ import { complete } from '../ai/client.js';
 import { AIProviderError } from '../ai/errors.js';
 import { clearCache, yahooFinance } from './market/client.js';
 import { describeBreadth } from './brief.js';
+import { generateEarningsReport } from './earnings.js';
 import { getCompanyProfile } from './market.js';
 import { getQuickTake } from './quicktake.js';
 import { generateResearchReport } from './research.js';
@@ -51,6 +52,22 @@ it('gives the AI surprises in percent, free cash flow and the right currencies',
   expect(promptSent()).toContain('(+1.67% surprise)');
   expect(promptSent()).toContain('Free Cash Flow: NT$2.00T');
   expect(promptSent()).toContain('CURRENT PRICE: $345.00');
+});
+
+it('never asks the AI for guidance from the company, which it only has analyst estimates for', async () => {
+  vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('no SEC in tests'));
+  vi.mocked(complete).mockResolvedValue({
+    content: JSON.stringify({
+      earningsSummary: 'A beat.', performanceTrend: 'Up.', estimatesAnalysis: 'Analysts expect growth.',
+      keyTakeaways: [], outlook: 'Watch margins.', kpis: [],
+    }),
+  } as never);
+
+  const report = await generateEarningsReport('TSM');
+
+  expect(report).toMatchObject({ earningsSummary: 'A beat.', estimatesAnalysis: 'Analysts expect growth.' });
+  expect(promptSent()).toContain('ANALYST ESTIMATES (not from the company)');
+  expect(promptSent()).not.toMatch(/"guidance|Initiated|guidance raised|raised guidance/i);
 });
 
 it('says why there is no quick take', async () => {

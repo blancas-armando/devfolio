@@ -1,11 +1,11 @@
 /**
  * Earnings Display Functions
- * Earnings reports with quarterly data, KPIs, and guidance
+ * Earnings reports with quarterly data, KPIs, and analyst estimates
  */
 
 import chalk from 'chalk';
 import { formatChange } from '../../utils/format.js';
-import type { EarningsReport, QuarterlyResults, KPIMetric, GuidanceMetric } from '../../services/earnings.js';
+import type { EarningsReport, QuarterlyResults, KPIMetric } from '../../services/earnings.js';
 import { stripAnsi, wrapText, truncateText } from '../ui.js';
 import { showHint } from '../hints.js';
 
@@ -172,50 +172,6 @@ function displayKPITable(kpis: KPIMetric[], width: number): void {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Guidance Table
-// ═══════════════════════════════════════════════════════════════════════════
-
-function displayGuidanceTable(guidance: GuidanceMetric[], width: number): void {
-  const innerWidth = width - 4;
-
-  // Section header
-  console.log(chalk.magenta('│') + ' ' + chalk.bold.yellow('FY GUIDANCE') + ' '.repeat(Math.max(0, innerWidth - 11)) + ' ' + chalk.magenta('│'));
-  console.log(chalk.magenta('├' + '─'.repeat(width - 2) + '┤'));
-
-  if (guidance.length === 0) {
-    const noData = 'No guidance data available';
-    const padding = Math.max(0, innerWidth - noData.length);
-    console.log(chalk.magenta('│') + ' ' + chalk.dim(noData) + ' '.repeat(padding) + ' ' + chalk.magenta('│'));
-    console.log(chalk.magenta('├' + '─'.repeat(width - 2) + '┤'));
-    return;
-  }
-
-  // Table header
-  const header = chalk.dim('Metric'.padEnd(18) + 'Current'.padStart(12) + 'Guidance'.padStart(12) + 'Prior'.padStart(12) + 'Change'.padStart(12));
-  const headerStripped = stripAnsi(header);
-  const headerPadding = Math.max(0, innerWidth - headerStripped.length);
-  console.log(chalk.magenta('│') + ' ' + header + ' '.repeat(headerPadding) + ' ' + chalk.magenta('│'));
-  console.log(chalk.magenta('├' + '─'.repeat(width - 2) + '┤'));
-
-  for (const g of guidance) {
-    const metric = g.metric.padEnd(18);
-    const current = formatMetricValue(g.current, g.unit).padStart(12);
-    const guidanceVal = formatMetricValue(g.guidance, g.unit).padStart(12);
-    const prior = formatMetricValue(g.priorGuidance, g.unit).padStart(12);
-    const change = (g.change ?? 'N/A').padStart(12);
-
-    const changeColored = g.change === 'Raised' ? chalk.green(change) : g.change === 'Lowered' ? chalk.red(change) : chalk.dim(change);
-
-    const line = metric + current + guidanceVal + prior + changeColored;
-    const stripped = stripAnsi(line);
-    const padding = Math.max(0, innerWidth - stripped.length);
-    console.log(chalk.magenta('│') + ' ' + line + ' '.repeat(padding) + ' ' + chalk.magenta('│'));
-  }
-
-  console.log(chalk.magenta('├' + '─'.repeat(width - 2) + '┤'));
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
 // Earnings Report Display
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -269,9 +225,6 @@ export function displayEarningsReport(report: EarningsReport): void {
   // KPI Table
   displayKPITable(report.kpis, width);
 
-  // Guidance Table
-  displayGuidanceTable(report.guidance, width);
-
   // SEC Filings
   if (report.recentFilings.length > 0) {
     console.log(chalk.magenta('│') + ' ' + chalk.bold.yellow('SEC FILINGS') + ' '.repeat(innerWidth - 11) + ' ' + chalk.magenta('│'));
@@ -304,7 +257,7 @@ export function displayEarningsReport(report: EarningsReport): void {
 
   printAnalysis('SUMMARY', report.earningsSummary);
   printAnalysis('PERFORMANCE TREND', report.performanceTrend);
-  printAnalysis('GUIDANCE ANALYSIS', report.guidanceAnalysis);
+  printAnalysis('ANALYST ESTIMATES', report.estimatesAnalysis);
 
   // Key Takeaways
   if (report.keyTakeaways.length > 0) {

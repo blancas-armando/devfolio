@@ -271,7 +271,7 @@ describe('Prompt Library', () => {
 
     it('should have CRITICAL instruction for data accuracy', () => {
       expect(prompt).toContain('CRITICAL');
-      expect(prompt).toContain('Only include KPIs and guidance that appear in the data');
+      expect(prompt).toContain('Only include KPIs that appear in the data');
     });
 
     it('should define KPI schema', () => {
