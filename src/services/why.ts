@@ -62,31 +62,27 @@ export async function explainMovement(symbol: string): Promise<WhyExplanation | 
     newsContext
   );
 
-  try {
-    const response = await complete(
-      {
-        messages: [{ role: 'user', content: prompt }],
-        maxTokens: 400,
-        temperature: 0.3,
-      },
-      'quick'
-    );
+  const response = await complete(
+    {
+      messages: [{ role: 'user', content: prompt }],
+      maxTokens: 400,
+      temperature: 0.3,
+    },
+    'quick'
+  );
 
-    if (!response.content) return null;
+  if (!response.content) return null;
 
-    const result = extractJson<WhyResponse>(response.content, isWhyResponse);
-    if (!result.success || !result.data) return null;
+  const result = extractJson<WhyResponse>(response.content, isWhyResponse);
+  if (!result.success || !result.data) return null;
 
-    return {
-      symbol: upperSymbol,
-      price: profile.price,
-      changePercent: profile.changePercent,
-      headline: result.data.headline,
-      explanation: result.data.explanation,
-      factors: result.data.factors,
-      newsContext: result.data.newsContext,
-    };
-  } catch {
-    return null;
-  }
+  return {
+    symbol: upperSymbol,
+    price: profile.price,
+    changePercent: profile.changePercent,
+    headline: result.data.headline,
+    explanation: result.data.explanation,
+    factors: result.data.factors,
+    newsContext: result.data.newsContext,
+  };
 }

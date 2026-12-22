@@ -77,6 +77,8 @@ import {
   exportHistoryCSV,
 } from '../services/export.js';
 import { chat } from '../ai/agent.js';
+import { getActiveModelLabel } from '../ai/client.js';
+import { AIProviderError } from '../ai/errors.js';
 import { getWatchlist, addToWatchlist, removeFromWatchlist } from '../db/watchlist.js';
 import { getPortfolio } from '../db/portfolio.js';
 import { getPulseConfig, updatePulseConfig } from '../db/config.js';
@@ -111,7 +113,12 @@ const REFRESHABLE_COMMANDS = ['s', 'stock', 'w', 'watchlist', 'p', 'portfolio', 
 
 const isTTY = process.stdin.isTTY ?? false;
 
-function AppInner(): React.ReactElement {
+interface AppProps {
+  /** Open the setup wizard */
+  onSetup: () => void;
+}
+
+function AppInner({ onSetup }: AppProps): React.ReactElement {
   const { state, dispatch } = useAppState();
   const { exit } = useApp();
   const [abortController, setAbortController] = useState<AbortController | null>(null);
@@ -154,6 +161,11 @@ function AppInner(): React.ReactElement {
     const trimmed = command.trim();
     if (!trimmed) return;
 
+    if (['setup', 'config'].includes(trimmed.toLowerCase())) {
+      onSetup();
+      return;
+    }
+
     dispatch({ type: 'APPEND_OUTPUT', block: createCommandEchoBlock(trimmed) });
     dispatch({ type: 'SHOW_WELCOME', show: false });
 
@@ -173,18 +185,25 @@ function AppInner(): React.ReactElement {
       if ((error as Error).name !== 'AbortError') {
         dispatch({
           type: 'APPEND_OUTPUT',
-          block: createErrorBlock((error as Error).message || 'An error occurred', undefined, ['Try: help']),
+          block: createErrorBlock(
+            (error as Error).message || 'An error occurred',
+            undefined,
+            [error instanceof AIProviderError ? 'setup' : 'help']
+          ),
         });
       }
     } finally {
       dispatch({ type: 'STOP_PROCESSING' });
       setAbortController(null);
     }
-  }, [dispatch]);
+  }, [dispatch, onSetup]);
+
+  const modelLabel = getActiveModelLabel();
+  const modelName = modelLabel ?? 'no AI key (type setup)';
 
   return (
     <InkBox flexDirection="column" width="100%">
-      {state.ui.showWelcome && state.output.blocks.length === 0 && <WelcomeScreen version="1.0.0" />}
+      {state.ui.showWelcome && state.output.blocks.length === 0 && <WelcomeScreen version="1.0.0" hasAI={modelLabel !== null} />}
       <OutputStream blocks={state.output.blocks} streamingContent={state.output.streamingContent} isStreaming={state.output.isStreaming} />
       {state.processing.isProcessing && !state.output.isStreaming && (
         <ProcessingIndicator operation={state.processing.currentOperation || 'Processing...'} />
@@ -195,8 +214,8 @@ function AppInner(): React.ReactElement {
         </InkBox>
       )}
       <InkBox marginTop={1} />
-      <CommandInput onSubmit={handleSubmit} disabled={state.processing.isProcessing} modelName="llama-3.3-70b" showBorder={true} showHints={true} width="terminal" />
-      <StatusBar modelName="llama-3.3-70b" isProcessing={state.processing.isProcessing} />
+      <CommandInput onSubmit={handleSubmit} disabled={state.processing.isProcessing} modelName={modelName} showBorder={true} showHints={true} width="terminal" />
+      <StatusBar modelName={modelName} isProcessing={state.processing.isProcessing} />
     </InkBox>
   );
 }
@@ -433,16 +452,12 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
   // Research report
   const reportSymbol = parseReportCommand(originalCommand);
   if (reportSymbol) {
-    try {
-      const report = await generateResearchReport(reportSymbol);
-      if (!report) {
-        dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock(`Could not generate report for ${reportSymbol}`, ['Check the symbol']) });
-        return;
-      }
-      dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<ResearchReportView report={report} />) });
-    } catch {
-      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock('Failed to generate report', ['Check network connection']) });
+    const report = await generateResearchReport(reportSymbol);
+    if (!report) {
+      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock(`Could not generate report for ${reportSymbol}`, ['Check the symbol']) });
+      return;
     }
+    dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<ResearchReportView report={report} />) });
     return;
   }
 
@@ -701,16 +716,12 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
   // Why command - explain stock movement
   const whySymbol = parseWhyCommand(originalCommand);
   if (whySymbol) {
-    try {
-      const explanation = await explainMovement(whySymbol);
-      if (!explanation) {
-        dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock(`Could not analyze movement for ${whySymbol}`, ['Check the symbol']) });
-        return;
-      }
-      dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<WhyExplanationView explanation={explanation} />) });
-    } catch {
-      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock(`Failed to analyze ${whySymbol}`, ['Check network connection']) });
+    const explanation = await explainMovement(whySymbol);
+    if (!explanation) {
+      dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock(`Could not analyze movement for ${whySymbol}`, ['Check the symbol']) });
+      return;
     }
+    dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<WhyExplanationView explanation={explanation} />) });
     return;
   }
 
@@ -1021,31 +1032,6 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
     return;
   }
 
-  // Setup command - show how to reconfigure
-  if (cmd === 'setup') {
-    dispatch({
-      type: 'APPEND_OUTPUT',
-      block: createTextBlock(
-        'Setup Configuration\n' +
-        String.fromCharCode(0x2500).repeat(40) + '\n\n' +
-        'To reconfigure DevFolio:\n\n' +
-        '1. Delete ~/.devfolio/.env\n' +
-        '2. Restart DevFolio\n' +
-        '3. The setup wizard will guide you\n\n' +
-        'Or manually set environment variables:\n' +
-        '  GROQ_API_KEY     - Groq (free tier available)\n' +
-        '  OPENAI_API_KEY   - OpenAI\n' +
-        '  ANTHROPIC_API_KEY - Anthropic Claude\n\n' +
-        'Get API keys at:\n' +
-        '  Groq: https://console.groq.com\n' +
-        '  OpenAI: https://platform.openai.com\n' +
-        '  Anthropic: https://console.anthropic.com',
-        'info'
-      ),
-    });
-    return;
-  }
-
   // Export command
   if (cmd === 'export') {
     const target = parts[1]?.toLowerCase();
@@ -1180,27 +1166,6 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
     return;
   }
 
-  // Config command
-  if (cmd === 'config') {
-    dispatch({
-      type: 'APPEND_OUTPUT',
-      block: createTextBlock(
-        'AI Configuration\n' +
-        '─'.repeat(40) + '\n\n' +
-        'Configure AI providers and features.\n' +
-        'Use the CLI version for configuration.\n' +
-        'Run: npm run cli\n\n' +
-        'Supported providers:\n' +
-        '  - Groq (free tier, fastest)\n' +
-        '  - OpenAI (GPT-4o)\n' +
-        '  - Anthropic (Claude)\n' +
-        '  - Ollama (local)',
-        'info'
-      ),
-    });
-    return;
-  }
-
   // Tutorial command
   if (cmd === 'tutorial') {
     dispatch({
@@ -1248,33 +1213,29 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
   }
 
   // General query - send to AI agent
-  try {
-    const response = await chat(command);
-    dispatch({ type: 'APPEND_OUTPUT', block: createTextBlock(response.message, 'normal') });
+  const response = await chat(command);
+  dispatch({ type: 'APPEND_OUTPUT', block: createTextBlock(response.message, 'normal') });
 
-    // Show AI learning transparency - what preferences were learned
-    if (response.learnedPreferences && response.learnedPreferences.length > 0) {
-      const learned = response.learnedPreferences
-        .map(p => {
-          const key = p.key.replace(/_/g, ' ');
-          const action = p.action === 'new' ? '+' : p.action === 'updated' ? '~' : '^';
-          return `${action}${key}=${p.value}`;
-        })
-        .join(', ');
-      dispatch({
-        type: 'APPEND_OUTPUT',
-        block: createTextBlock(`[Learned: ${learned}]`, 'info'),
-      });
-    }
-  } catch {
-    dispatch({ type: 'APPEND_OUTPUT', block: createTextBlock(`Unknown command: ${command}. Type 'help' for available commands.`, 'warning') });
+  // Show AI learning transparency - what preferences were learned
+  if (response.learnedPreferences && response.learnedPreferences.length > 0) {
+    const learned = response.learnedPreferences
+      .map(p => {
+        const key = p.key.replace(/_/g, ' ');
+        const action = p.action === 'new' ? '+' : p.action === 'updated' ? '~' : '^';
+        return `${action}${key}=${p.value}`;
+      })
+      .join(', ');
+    dispatch({
+      type: 'APPEND_OUTPUT',
+      block: createTextBlock(`[Learned: ${learned}]`, 'info'),
+    });
   }
 }
 
-export function App(): React.ReactElement {
+export function App(props: AppProps): React.ReactElement {
   return (
     <AppProvider>
-      <AppInner />
+      <AppInner {...props} />
     </AppProvider>
   );
 }

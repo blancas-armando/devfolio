@@ -5,6 +5,7 @@
 
 import type {
   AIProvider,
+  AIProviderConfig,
   AICompletionRequest,
   AICompletionResponse,
   AIStreamChunk,
@@ -15,11 +16,29 @@ import { GroqProvider } from './providers/groq.js';
 import { OpenAIProvider } from './providers/openai.js';
 import { AnthropicProvider } from './providers/anthropic.js';
 import { OllamaProvider } from './providers/ollama.js';
-import { getAIConfig } from './config.js';
+import { PROVIDER_LABELS } from './providers/types.js';
+import { getAIConfig, resetAIConfig } from './config.js';
+import { AIProviderError, describeProviderError, noProviderError } from './errors.js';
 import { withRetry, DEFAULT_RETRY_CONFIG } from './retry.js';
 
 // Singleton providers - lazy initialized
 const providers: Map<ProviderName, AIProvider> = new Map();
+
+/**
+ * Create a provider, reading credentials from the environment unless given
+ */
+export function createProvider(name: ProviderName, config?: AIProviderConfig): AIProvider {
+  switch (name) {
+    case 'groq':
+      return new GroqProvider(config);
+    case 'openai':
+      return new OpenAIProvider(config);
+    case 'anthropic':
+      return new AnthropicProvider(config);
+    case 'ollama':
+      return new OllamaProvider(config);
+  }
+}
 
 /**
  * Get or create a provider instance
@@ -27,31 +46,26 @@ const providers: Map<ProviderName, AIProvider> = new Map();
 function getProvider(name: ProviderName): AIProvider {
   let provider = providers.get(name);
   if (!provider) {
-    switch (name) {
-      case 'groq':
-        provider = new GroqProvider();
-        break;
-      case 'openai':
-        provider = new OpenAIProvider();
-        break;
-      case 'anthropic':
-        provider = new AnthropicProvider();
-        break;
-      case 'ollama':
-        provider = new OllamaProvider();
-        break;
-    }
+    provider = createProvider(name);
     providers.set(name, provider);
   }
   return provider;
 }
 
 /**
- * Build fallback chain starting with the feature's configured provider
+ * Forget cached providers and config so new API keys take effect
  */
-function buildFallbackChain(featureProvider: ProviderName): ProviderName[] {
+export function resetAIClient(): void {
+  providers.clear();
+  resetAIConfig();
+}
+
+/**
+ * Build fallback chain starting with the feature's configured provider, if it has one
+ */
+function buildFallbackChain(featureProvider?: ProviderName): ProviderName[] {
   const config = getAIConfig();
-  const chain: ProviderName[] = [featureProvider];
+  const chain: ProviderName[] = featureProvider ? [featureProvider] : [];
 
   // Add other providers from fallback chain that aren't already included
   for (const name of config.fallbackChain) {
@@ -80,11 +94,12 @@ export async function complete(
 ): Promise<AICompletionResponse> {
   const config = getAIConfig();
   const featureConfig = config.features[options.feature ?? feature];
-  const chain = options.noFallback
+  const chain = options.noFallback && featureConfig.provider
     ? [featureConfig.provider]
     : buildFallbackChain(featureConfig.provider);
 
-  let lastError: Error | null = null;
+  // The first failure is from the provider the user expects to be using
+  let firstError: AIProviderError | null = null;
 
   for (const providerName of chain) {
     const provider = getProvider(providerName);
@@ -97,20 +112,24 @@ export async function complete(
       // Build request with feature config defaults
       const fullRequest: AICompletionRequest = {
         ...request,
-        model: request.model ?? featureConfig.model,
+        model: request.model ?? (providerName === featureConfig.provider ? featureConfig.model : undefined),
         maxTokens: request.maxTokens ?? featureConfig.maxTokens ?? config.defaultMaxTokens,
         temperature: request.temperature ?? featureConfig.temperature ?? config.defaultTemperature,
       };
 
       // Execute with retry
-      return await withRetry(() => provider.complete(fullRequest), DEFAULT_RETRY_CONFIG);
+      const response = await withRetry(() => provider.complete(fullRequest), DEFAULT_RETRY_CONFIG);
+      if (!response.content && response.toolCalls.length === 0) {
+        throw new Error('the model returned an empty response');
+      }
+      return response;
     } catch (error) {
-      lastError = error instanceof Error ? error : new Error(String(error));
+      firstError ??= describeProviderError(providerName, error);
       // Continue to next provider in chain
     }
   }
 
-  throw lastError ?? new Error('No AI provider available');
+  throw firstError ?? noProviderError();
 }
 
 /**
@@ -126,6 +145,7 @@ export async function* stream(
 
   // Find first available provider that supports streaming
   const chain = buildFallbackChain(featureConfig.provider);
+  let firstError: AIProviderError | null = null;
 
   for (const providerName of chain) {
     const provider = getProvider(providerName);
@@ -137,7 +157,7 @@ export async function* stream(
     try {
       const fullRequest: AICompletionRequest = {
         ...request,
-        model: request.model ?? featureConfig.model,
+        model: request.model ?? (providerName === featureConfig.provider ? featureConfig.model : undefined),
         maxTokens: request.maxTokens ?? featureConfig.maxTokens ?? config.defaultMaxTokens,
         temperature: request.temperature ?? featureConfig.temperature ?? config.defaultTemperature,
       };
@@ -145,12 +165,11 @@ export async function* stream(
       yield* provider.stream(fullRequest);
       return;
     } catch (error) {
-      // Try next provider
-      continue;
+      firstError ??= describeProviderError(providerName, error);
     }
   }
 
-  throw new Error('No streaming-capable AI provider available');
+  throw firstError ?? noProviderError();
 }
 
 /**
@@ -175,6 +194,17 @@ export function getActiveProvider(): ProviderName | null {
 }
 
 /**
+ * Describe the model that will answer, e.g. "OpenAI gpt-6-luna"
+ */
+export function getActiveModelLabel(): string | null {
+  const name = getActiveProvider();
+  if (!name) return null;
+  // Groq model ids carry their maker ("openai/gpt-oss-120b"), which reads like a provider
+  const model = getProvider(name).defaultModel.split('/').pop();
+  return `${PROVIDER_LABELS[name]} ${model}`;
+}
+
+/**
  * Get cost estimate for a completion
  */
 export function estimateCost(
@@ -184,6 +214,7 @@ export function estimateCost(
 ): number {
   const config = getAIConfig();
   const featureConfig = config.features[feature];
-  const provider = getProvider(featureConfig.provider);
-  return provider.estimateCost(promptTokens, completionTokens, featureConfig.model);
+  const providerName = featureConfig.provider ?? getActiveProvider();
+  if (!providerName) return 0;
+  return getProvider(providerName).estimateCost(promptTokens, completionTokens, featureConfig.model);
 }

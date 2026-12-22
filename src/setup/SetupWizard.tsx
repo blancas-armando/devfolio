@@ -5,24 +5,24 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { Box as InkBox, Text, useInput, useApp } from 'ink';
+import { Box as InkBox, Text, useInput } from 'ink';
 import { borders } from '../design/borders.js';
 import { palette } from '../design/tokens.js';
 import { PROVIDERS, testProviderConnection, validateKeyFormat } from './providers.js';
-import { setEnvKey, getEnvPath } from './envWriter.js';
+import type { ProviderName } from '../ai/providers/types.js';
+import { saveProvider, getEnvPath } from './envWriter.js';
 
 type WizardStep = 'welcome' | 'provider' | 'apikey' | 'testing' | 'complete' | 'error';
 
 interface SetupWizardProps {
   onComplete: () => void;
-  onSkip: () => void;
+  onCancel: () => void;
 }
 
-export function SetupWizard({ onComplete, onSkip }: SetupWizardProps): React.ReactElement {
-  const { exit } = useApp();
+export function SetupWizard({ onComplete, onCancel }: SetupWizardProps): React.ReactElement {
   const [step, setStep] = useState<WizardStep>('welcome');
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [selectedProvider, setSelectedProvider] = useState<string | null>(null);
+  const [selectedProvider, setSelectedProvider] = useState<ProviderName | null>(null);
   const [apiKey, setApiKey] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
@@ -34,10 +34,8 @@ export function SetupWizard({ onComplete, onSkip }: SetupWizardProps): React.Rea
     if (step === 'welcome') {
       if (key.return) {
         setStep('provider');
-      } else if (input === 'q' || key.escape) {
-        exit();
-      } else if (input === 's') {
-        onSkip();
+      } else if (key.escape) {
+        onCancel();
       }
     } else if (step === 'provider') {
       if (key.upArrow) {
@@ -47,9 +45,7 @@ export function SetupWizard({ onComplete, onSkip }: SetupWizardProps): React.Rea
       } else if (key.return) {
         const provider = PROVIDERS[selectedIndex];
         setSelectedProvider(provider.id);
-        if (provider.id === 'ollama') {
-          setApiKey('http://localhost:11434');
-        }
+        setApiKey(provider.id === 'ollama' ? 'http://localhost:11434' : '');
         setStep('apikey');
       } else if (key.escape) {
         setStep('welcome');
@@ -63,7 +59,8 @@ export function SetupWizard({ onComplete, onSkip }: SetupWizardProps): React.Rea
       } else if (key.backspace || key.delete) {
         setApiKey(k => k.slice(0, -1));
       } else if (input && !key.ctrl && !key.meta) {
-        setApiKey(k => k + input);
+        // Pasted keys often bring a line break or space along
+        setApiKey(k => k + input.replace(/\s/g, ''));
       }
     } else if (step === 'complete') {
       if (key.return) {
@@ -86,7 +83,7 @@ export function SetupWizard({ onComplete, onSkip }: SetupWizardProps): React.Rea
     // Validate format first
     if (!validateKeyFormat(selectedProvider, apiKey)) {
       const provider = PROVIDERS.find(p => p.id === selectedProvider);
-      setError(`Invalid key format. ${provider?.keyHint || ''}`);
+      setError(`That doesn't look right for ${provider?.name}. ${provider?.keyHint}`);
       setStep('error');
       return;
     }
@@ -100,7 +97,7 @@ export function SetupWizard({ onComplete, onSkip }: SetupWizardProps): React.Rea
       // Save the key
       const provider = PROVIDERS.find(p => p.id === selectedProvider);
       if (provider) {
-        setEnvKey(provider.envKey, apiKey);
+        saveProvider(provider, apiKey);
       }
       setStep('complete');
     } else {
@@ -165,10 +162,8 @@ export function SetupWizard({ onComplete, onSkip }: SetupWizardProps): React.Rea
           <Text>  </Text>
           <Text color={palette.info}>[Enter]</Text>
           <Text> Continue  </Text>
-          <Text color={palette.textTertiary}>[s]</Text>
-          <Text> Skip  </Text>
-          <Text color={palette.textTertiary}>[q]</Text>
-          <Text> Quit                </Text>
+          <Text color={palette.textTertiary}>[Esc]</Text>
+          <Text> Back                       </Text>
           <Text color={palette.border}>{borders.vertical}</Text>
         </InkBox>
         <Text color={palette.border}>{borders.bottomLeft}{line}{borders.bottomRight}</Text>
@@ -215,9 +210,11 @@ export function SetupWizard({ onComplete, onSkip }: SetupWizardProps): React.Rea
   // API Key Input Step
   if (step === 'apikey') {
     const provider = PROVIDERS.find(p => p.id === selectedProvider);
-    const maskedKey = apiKey.length > 8
-      ? apiKey.slice(0, 8) + '*'.repeat(apiKey.length - 8)
-      : apiKey;
+    const isOllama = selectedProvider === 'ollama';
+    // Keys can run past 160 characters, so cap the mask to stay inside the box
+    const displayedKey = isOllama
+      ? apiKey
+      : apiKey.slice(0, 8) + '*'.repeat(Math.min(24, Math.max(0, apiKey.length - 8)));
 
     return (
       <InkBox flexDirection="column" marginY={1}>
@@ -225,12 +222,12 @@ export function SetupWizard({ onComplete, onSkip }: SetupWizardProps): React.Rea
         <InkBox>
           <Text color={palette.border}>{borders.vertical}</Text>
           <Text> </Text>
-          <Text bold color={palette.accent}>Enter {provider?.name} API Key</Text>
+          <Text bold color={palette.accent}>Enter {provider?.name} {isOllama ? 'URL' : 'API Key'}</Text>
         </InkBox>
         <Text color={palette.border}>{borders.leftTee}{line}{borders.rightTee}</Text>
         <InkBox>
           <Text color={palette.border}>{borders.vertical}</Text>
-          <Text>  Get your key at: </Text>
+          <Text>  {isOllama ? 'Install it from' : 'Get your key at'}: </Text>
           <Text color={palette.info}>{provider?.signupUrl}</Text>
         </InkBox>
         <InkBox>
@@ -245,8 +242,8 @@ export function SetupWizard({ onComplete, onSkip }: SetupWizardProps): React.Rea
         </InkBox>
         <InkBox>
           <Text color={palette.border}>{borders.vertical}</Text>
-          <Text>  Key: </Text>
-          <Text color={palette.text}>{maskedKey || '_'}</Text>
+          <Text>  {isOllama ? 'URL' : 'Key'}: </Text>
+          <Text color={palette.text}>{displayedKey || '_'}</Text>
           <Text color={palette.accent} bold>|</Text>
         </InkBox>
         <Text color={palette.border}>{borders.leftTee}{line}{borders.rightTee}</Text>
@@ -356,14 +353,14 @@ export function SetupWizard({ onComplete, onSkip }: SetupWizardProps): React.Rea
         <InkBox>
           <Text color={palette.border}>{borders.vertical}</Text>
           <Text>  </Text>
-          <Text color={palette.positive}>You're all set! Press Enter to start.</Text>
+          <Text color={palette.positive}>You're all set! Press Enter to continue.</Text>
         </InkBox>
         <Text color={palette.border}>{borders.leftTee}{line}{borders.rightTee}</Text>
         <InkBox>
           <Text color={palette.border}>{borders.vertical}</Text>
           <Text>  </Text>
           <Text color={palette.info}>[Enter]</Text>
-          <Text> Start DevFolio                          </Text>
+          <Text> Back to DevFolio                        </Text>
           <Text color={palette.border}>{borders.vertical}</Text>
         </InkBox>
         <Text color={palette.border}>{borders.bottomLeft}{line}{borders.bottomRight}</Text>

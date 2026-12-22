@@ -18,12 +18,15 @@ export interface WelcomeScreenProps {
   showTips?: boolean;
   /** Version string */
   version?: string;
+  /** Whether an AI provider is set up */
+  hasAI?: boolean;
 }
 
 export function WelcomeScreen({
   compact = false,
   showTips = true,
   version,
+  hasAI = true,
 }: WelcomeScreenProps): React.ReactElement {
   const logo = compact ? logoCompactLines : logoLines;
 
@@ -60,7 +63,9 @@ export function WelcomeScreen({
               Type <Cmd>s AAPL</Cmd> to look up a stock
             </TipItem>
             <TipItem number={3}>
-              Ask anything about markets in natural language
+              {hasAI
+                ? 'Ask anything about markets in natural language'
+                : <>Type <Cmd>setup</Cmd> to add an AI key, then ask anything</>}
             </TipItem>
             <TipItem number={4}>
               <Cmd>help</Cmd> for all commands

@@ -1,6 +1,6 @@
 /**
  * Groq Provider Implementation
- * Uses Groq's fast inference API with Llama models
+ * Uses Groq's fast inference API with open-weight models
  */
 
 import Groq from 'groq-sdk';
@@ -12,19 +12,26 @@ import type {
   AIToolCall,
   AIProviderConfig,
 } from './types.js';
+import { toChatCompletionMessages } from './messages.js';
 
 // Cost per 1M tokens (USD)
 const GROQ_PRICING: Record<string, { input: number; output: number }> = {
-  'llama-3.3-70b-versatile': { input: 0.59, output: 0.79 },
-  'llama-3.1-70b-versatile': { input: 0.59, output: 0.79 },
-  'llama-3.1-8b-instant': { input: 0.05, output: 0.08 },
+  'openai/gpt-oss-120b': { input: 0.33, output: 0.71 },
   'mixtral-8x7b-32768': { input: 0.24, output: 0.24 },
   'gemma2-9b-it': { input: 0.20, output: 0.20 },
 };
 
+// The model reasons before it answers, so leave room for that on top of the answer
+const REASONING_TOKENS = 1024;
+
+// groq-sdk 0.8 sends these but doesn't type them
+function reasoningParams(maxTokens = 1024): object {
+  return { reasoning_effort: 'low', max_completion_tokens: maxTokens + REASONING_TOKENS };
+}
+
 export class GroqProvider implements AIProvider {
   readonly name = 'groq';
-  readonly defaultModel = 'llama-3.3-70b-versatile';
+  readonly defaultModel = 'openai/gpt-oss-120b';
   readonly supportsTools = true;
   readonly supportsStreaming = true;
 
@@ -53,25 +60,13 @@ export class GroqProvider implements AIProvider {
     const client = this.getClient();
     const model = request.model ?? this.defaultModel;
 
-    const messages: Groq.Chat.ChatCompletionMessageParam[] = request.messages.map((m) => {
-      if (m.role === 'tool') {
-        return {
-          role: 'tool' as const,
-          tool_call_id: m.toolCallId ?? '',
-          content: m.content,
-        };
-      }
-      return {
-        role: m.role as 'system' | 'user' | 'assistant',
-        content: m.content,
-      };
-    });
+    const messages = toChatCompletionMessages(request.messages);
 
     const response = await client.chat.completions.create({
       model,
       messages,
-      max_tokens: request.maxTokens ?? 1024,
       temperature: request.temperature ?? 0.3,
+      ...reasoningParams(request.maxTokens),
       tools: request.tools as Groq.Chat.ChatCompletionTool[] | undefined,
       tool_choice: request.tools ? (request.toolChoice ?? 'auto') : undefined,
     });
@@ -106,25 +101,13 @@ export class GroqProvider implements AIProvider {
     const client = this.getClient();
     const model = request.model ?? this.defaultModel;
 
-    const messages: Groq.Chat.ChatCompletionMessageParam[] = request.messages.map((m) => {
-      if (m.role === 'tool') {
-        return {
-          role: 'tool' as const,
-          tool_call_id: m.toolCallId ?? '',
-          content: m.content,
-        };
-      }
-      return {
-        role: m.role as 'system' | 'user' | 'assistant',
-        content: m.content,
-      };
-    });
+    const messages = toChatCompletionMessages(request.messages);
 
     const stream = await client.chat.completions.create({
       model,
       messages,
-      max_tokens: request.maxTokens ?? 1024,
       temperature: request.temperature ?? 0.3,
+      ...reasoningParams(request.maxTokens),
       stream: true,
     });
 

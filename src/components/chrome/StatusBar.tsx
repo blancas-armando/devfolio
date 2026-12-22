@@ -33,7 +33,7 @@ export interface StatusBarProps {
 }
 
 export function StatusBar({
-  modelName = 'llama-3.3-70b',
+  modelName,
   context,
   isProcessing = false,
   leftContent,
@@ -122,7 +122,7 @@ export interface AppFooterProps {
 
 export function AppFooter({
   version = '0.2.0',
-  modelName = 'llama-3.3-70b',
+  modelName,
   isProcessing = false,
   processingOperation,
 }: AppFooterProps): React.ReactElement {

@@ -4,6 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { validateKeyFormat } from '../setup/providers.js';
 import { MALICIOUS_INPUTS, VALID_SYMBOLS, INVALID_SYMBOLS } from './testUtils.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -135,15 +136,15 @@ describe('Security: API Key Handling', () => {
 
   it('should validate API key format', () => {
     // Valid keys (realistic lengths)
-    expect(isValidApiKeyFormat('groq', 'gsk_abcdef1234567890')).toBe(true);
-    expect(isValidApiKeyFormat('openai', 'sk-abcdef1234567890')).toBe(true);
-    expect(isValidApiKeyFormat('anthropic', 'sk-ant-abcdef1234')).toBe(true);
+    expect(validateKeyFormat('groq', 'gsk_abcdef1234567890')).toBe(true);
+    expect(validateKeyFormat('openai', 'sk-abcdef1234567890')).toBe(true);
+    expect(validateKeyFormat('anthropic', 'sk-ant-abcdef1234')).toBe(true);
 
     // Invalid keys
-    expect(isValidApiKeyFormat('groq', '')).toBe(false);
-    expect(isValidApiKeyFormat('groq', 'short')).toBe(false);
-    expect(isValidApiKeyFormat('groq', 'wrong-prefix-key')).toBe(false);
-    expect(isValidApiKeyFormat('openai', 'gsk_wrongprefix')).toBe(false);
+    expect(validateKeyFormat('groq', '')).toBe(false);
+    expect(validateKeyFormat('groq', 'short')).toBe(false);
+    expect(validateKeyFormat('groq', 'wrong-prefix-key')).toBe(false);
+    expect(validateKeyFormat('openai', 'gsk_wrongprefix')).toBe(false);
   });
 });
 
@@ -212,19 +213,6 @@ function sanitizeErrorMessage(message: string): string {
     .replace(/sk-ant-[a-zA-Z0-9-]{6,}/g, '[REDACTED]')   // Anthropic keys
     .replace(/gsk_[a-zA-Z0-9]{6,}/g, '[REDACTED]')       // Groq keys
     .replace(/sk-[a-zA-Z0-9-]{6,}/g, '[REDACTED]');      // OpenAI/general keys
-}
-
-function isValidApiKeyFormat(provider: string, key: string): boolean {
-  if (!key || key.length < 10) return false;
-
-  const patterns: Record<string, RegExp> = {
-    groq: /^gsk_[a-zA-Z0-9]+$/,
-    openai: /^sk-[a-zA-Z0-9]+$/,
-    anthropic: /^sk-ant-[a-zA-Z0-9]+$/,
-  };
-
-  const pattern = patterns[provider];
-  return pattern ? pattern.test(key) : key.length >= 10;
 }
 
 function createRateLimiter(maxRequests: number, windowMs: number) {

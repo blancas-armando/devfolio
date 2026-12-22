@@ -322,38 +322,34 @@ export async function generateResearchReport(symbol: string): Promise<ResearchRe
   const dataContext = formatDataForPrompt(data);
   const prompt = buildResearchPrompt(dataContext);
 
-  try {
-    const response = await complete(
-      {
-        messages: [{ role: 'user', content: prompt }],
-        maxTokens: 2000,
-        temperature: 0.3,
-      },
-      'research'
-    );
+  const response = await complete(
+    {
+      messages: [{ role: 'user', content: prompt }],
+      maxTokens: 2000,
+      temperature: 0.3,
+    },
+    'research'
+  );
 
-    if (!response.content) return null;
+  if (!response.content) return null;
 
-    const result = extractJson<ResearchReportResponse>(response.content, isResearchReportResponse);
-    if (!result.success || !result.data) return null;
+  const result = extractJson<ResearchReportResponse>(response.content, isResearchReportResponse);
+  if (!result.success || !result.data) return null;
 
-    return {
-      symbol: data.profile.symbol,
-      companyName: data.profile.name,
-      generatedAt: new Date(),
-      executiveSummary: result.data.executiveSummary,
-      businessOverview: result.data.businessOverview,
-      keySegments: result.data.keySegments,
-      competitivePosition: result.data.competitivePosition,
-      financialHighlights: result.data.financialHighlights,
-      catalysts: result.data.catalysts,
-      risks: result.data.risks,
-      bullCase: result.data.bullCase,
-      bearCase: result.data.bearCase,
-      conclusion: result.data.conclusion,
-      data,
-    };
-  } catch {
-    return null;
-  }
+  return {
+    symbol: data.profile.symbol,
+    companyName: data.profile.name,
+    generatedAt: new Date(),
+    executiveSummary: result.data.executiveSummary,
+    businessOverview: result.data.businessOverview,
+    keySegments: result.data.keySegments,
+    competitivePosition: result.data.competitivePosition,
+    financialHighlights: result.data.financialHighlights,
+    catalysts: result.data.catalysts,
+    risks: result.data.risks,
+    bullCase: result.data.bullCase,
+    bearCase: result.data.bearCase,
+    conclusion: result.data.conclusion,
+    data,
+  };
 }

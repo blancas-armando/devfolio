@@ -134,7 +134,7 @@ export async function chat(userMessage: string, history: Message[] = []): Promis
   if (response.toolCalls.length > 0) {
     const toolMessages: AIMessage[] = [
       ...messages,
-      { role: 'assistant', content: response.content ?? '' },
+      { role: 'assistant', content: response.content ?? '', toolCalls: response.toolCalls },
     ];
 
     // Execute all tool calls
@@ -153,6 +153,8 @@ export async function chat(userMessage: string, history: Message[] = []): Promis
     const finalResponse = await complete(
       {
         messages: toolMessages,
+        tools: aiTools,
+        toolChoice: 'none',
         maxTokens: 256,
       },
       'chat'
@@ -219,7 +221,7 @@ export async function streamChat(
   if (response.toolCalls.length > 0) {
     const toolMessages: AIMessage[] = [
       ...messages,
-      { role: 'assistant', content: response.content ?? '' },
+      { role: 'assistant', content: response.content ?? '', toolCalls: response.toolCalls },
     ];
 
     // Execute tools

@@ -3,6 +3,8 @@
  * User-friendly error messages and error categorization
  */
 
+import { AIProviderError } from '../ai/errors.js';
+
 // ═══════════════════════════════════════════════════════════════════════════
 // Error Types
 // ═══════════════════════════════════════════════════════════════════════════
@@ -33,6 +35,10 @@ export interface AppError {
 export function categorizeError(error: unknown): AppError {
   const message = error instanceof Error ? error.message : String(error);
   const lowerMessage = message.toLowerCase();
+
+  if (error instanceof AIProviderError) {
+    return { category: 'unknown', message, technical: message, retryable: false };
+  }
 
   // Network errors
   if (
@@ -75,7 +81,7 @@ export function categorizeError(error: unknown): AppError {
   ) {
     return {
       category: 'auth',
-      message: 'API authentication issue. Please check your GROQ_API_KEY.',
+      message: 'API authentication issue. Please check your API key.',
       technical: message,
       retryable: false,
     };

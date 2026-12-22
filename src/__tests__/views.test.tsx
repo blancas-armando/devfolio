@@ -256,5 +256,10 @@ describe('View Components', () => {
       const { lastFrame } = render(<WelcomeScreen />);
       expect(lastFrame()).toContain('AI-Powered');
     });
+
+    it('points to setup when there is no AI key', () => {
+      const { lastFrame } = render(<WelcomeScreen hasAI={false} />);
+      expect(lastFrame()).toContain('Type setup to add an AI key');
+    });
   });
 });

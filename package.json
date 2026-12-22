@@ -5,6 +5,7 @@
   "type": "module",
   "bin": {
     "devfolio": "dist/ink-entry.js",
+    "devfolio-cli": "dist/ink-entry.js",
     "devfolio-legacy": "dist/index.js"
   },
   "main": "./dist/ink-entry.js",
