@@ -1,6 +1,6 @@
 {
   "name": "devfolio-cli",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "description": "Research stocks from your terminal: quotes, options and searchable SEC filings. No account needed, and it works with the AI you already have.",
   "type": "module",
   "bin": {
