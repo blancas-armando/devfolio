@@ -6,26 +6,12 @@
 
 import React, { useState, useCallback } from 'react';
 import { render } from 'ink';
-import { config } from 'dotenv';
-import { join } from 'path';
-import { homedir } from 'os';
-import { existsSync } from 'fs';
 import { closeDb } from './db/index.js';
 import { App } from './app/App.js';
+import { loadEnv } from './app/env.js';
 import { SetupWizard } from './setup/SetupWizard.js';
 import { resetAIClient } from './ai/client.js';
 
-function loadEnv(): void {
-  // Keys saved by setup win, so setup always works even with an old key in the shell
-  const userEnvPath = join(homedir(), '.devfolio', '.env');
-  if (existsSync(userEnvPath)) {
-    config({ path: userEnvPath, override: true });
-  }
-  // A .env in the current directory only fills in what's still missing
-  config();
-}
-
-// Load initial environment
 loadEnv();
 
 // Check for interactive terminal

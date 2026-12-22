@@ -1,10 +1,9 @@
 import { run } from './cli/index.js';
-import { config } from 'dotenv';
+import { loadEnv } from './app/env.js';
 import { closeDb } from './db/index.js';
 import chalk from 'chalk';
 
-// Load environment variables
-config();
+loadEnv();
 
 // Show deprecation notice
 console.log('');
