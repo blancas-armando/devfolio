@@ -26,6 +26,10 @@ describe('extractJson', () => {
     });
   });
 
+  it('removes terminal control codes hidden as JSON escapes', () => {
+    expect(extractJson('{"a": "Hi\\u001b]0;owned\\u0007"}').data).toEqual({ a: 'Hi]0;owned' });
+  });
+
   describe('markdown code block extraction', () => {
     it('should extract JSON from code block with language', () => {
       const input = `Here is some data:

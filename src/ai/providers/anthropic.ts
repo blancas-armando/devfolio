@@ -82,7 +82,7 @@ export class AnthropicProvider implements AIProvider {
       if (!this.apiKey) {
         throw new Error('Anthropic API key not configured');
       }
-      this.client = new Anthropic({ apiKey: this.apiKey });
+      this.client = new Anthropic({ apiKey: this.apiKey, maxRetries: 0 });
     }
     return this.client;
   }
@@ -107,7 +107,7 @@ export class AnthropicProvider implements AIProvider {
       messages,
       tools,
       tool_choice: tools && request.toolChoice === 'none' ? { type: 'none' } : undefined,
-    });
+    }, { signal: request.signal });
 
     // Extract content and tool calls
     let content: string | null = null;
@@ -150,7 +150,7 @@ export class AnthropicProvider implements AIProvider {
       ...LOW_EFFORT,
       system,
       messages,
-    });
+    }, { signal: request.signal });
 
     for await (const event of stream) {
       if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {

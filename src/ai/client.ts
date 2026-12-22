@@ -12,13 +12,15 @@ import type {
   ProviderName,
   FeatureType,
 } from './providers/types.js';
+import { ChatGPTProvider } from './providers/chatgpt.js';
 import { GroqProvider } from './providers/groq.js';
 import { OpenAIProvider } from './providers/openai.js';
 import { AnthropicProvider } from './providers/anthropic.js';
 import { OllamaProvider } from './providers/ollama.js';
 import { PROVIDER_LABELS } from './providers/types.js';
-import { getAIConfig, resetAIConfig } from './config.js';
-import { AIProviderError, describeProviderError, noProviderError } from './errors.js';
+import { getAIConfig, getChosenProvider, resetAIConfig, usesOnlyChatGPT } from './config.js';
+import { stripControlCodes } from '../utils/html.js';
+import { AIProviderError, describeProviderError, noProviderError, signInAgainError } from './errors.js';
 import { withRetry, DEFAULT_RETRY_CONFIG } from './retry.js';
 
 // Singleton providers - lazy initialized
@@ -29,6 +31,8 @@ const providers: Map<ProviderName, AIProvider> = new Map();
  */
 export function createProvider(name: ProviderName, config?: AIProviderConfig): AIProvider {
   switch (name) {
+    case 'chatgpt':
+      return new ChatGPTProvider();
     case 'groq':
       return new GroqProvider(config);
     case 'openai':
@@ -65,6 +69,9 @@ export function resetAIClient(): void {
  */
 function buildFallbackChain(featureProvider?: ProviderName): ProviderName[] {
   const config = getAIConfig();
+  const [first] = config.fallbackChain;
+  // Someone who picked a provider has not agreed to use another account or key when it fails
+  if (usesOnlyChatGPT() || (getChosenProvider() && getProvider(first).isAvailable())) return [first];
   const chain: ProviderName[] = featureProvider ? [featureProvider] : [];
 
   // Add other providers from fallback chain that aren't already included
@@ -77,11 +84,13 @@ function buildFallbackChain(featureProvider?: ProviderName): ProviderName[] {
   return chain;
 }
 
-export interface AIClientOptions {
-  /** Override the feature type to use different model config */
-  feature?: FeatureType;
-  /** Skip fallback chain, only use specified provider */
-  noFallback?: boolean;
+/** gpt-oss likes special hyphens and spaces that many terminal fonts lack */
+function cleanText(text: string): string {
+  return stripControlCodes(text).replace(/[\u2010\u2011]/g, '-').replace(/[\u00A0\u202F]/g, ' ');
+}
+
+function unavailableError(): AIProviderError {
+  return usesOnlyChatGPT() ? signInAgainError() : noProviderError();
 }
 
 /**
@@ -89,14 +98,11 @@ export interface AIClientOptions {
  */
 export async function complete(
   request: AICompletionRequest,
-  feature: FeatureType = 'chat',
-  options: AIClientOptions = {}
+  feature: FeatureType = 'chat'
 ): Promise<AICompletionResponse> {
   const config = getAIConfig();
-  const featureConfig = config.features[options.feature ?? feature];
-  const chain = options.noFallback && featureConfig.provider
-    ? [featureConfig.provider]
-    : buildFallbackChain(featureConfig.provider);
+  const featureConfig = config.features[feature];
+  const chain = buildFallbackChain(featureConfig.provider);
 
   // The first failure is from the provider the user expects to be using
   let firstError: AIProviderError | null = null;
@@ -118,18 +124,25 @@ export async function complete(
       };
 
       // Execute with retry
-      const response = await withRetry(() => provider.complete(fullRequest), DEFAULT_RETRY_CONFIG);
+      const response = await withRetry(() => {
+        request.signal?.throwIfAborted();
+        return provider.complete(fullRequest);
+      }, DEFAULT_RETRY_CONFIG, undefined, request.signal);
       if (!response.content && response.toolCalls.length === 0) {
         throw new Error('the model returned an empty response');
       }
-      return response;
+      return { ...response, content: response.content && cleanText(response.content) };
     } catch (error) {
+      // A cancelled request is not a failure, so no other provider may get it
+      request.signal?.throwIfAborted();
       firstError ??= describeProviderError(providerName, error);
+      // Someone using their plan has not agreed to pay for an API key instead
+      if (providerName === 'chatgpt') break;
       // Continue to next provider in chain
     }
   }
 
-  throw firstError ?? noProviderError();
+  throw firstError ?? unavailableError();
 }
 
 /**
@@ -162,30 +175,34 @@ export async function* stream(
         temperature: request.temperature ?? featureConfig.temperature ?? config.defaultTemperature,
       };
 
-      yield* provider.stream(fullRequest);
+      for await (const chunk of provider.stream(fullRequest)) {
+        request.signal?.throwIfAborted();
+        yield { ...chunk, content: chunk.content && cleanText(chunk.content) };
+      }
       return;
     } catch (error) {
+      request.signal?.throwIfAborted();
       firstError ??= describeProviderError(providerName, error);
+      // Someone using their plan has not agreed to pay for an API key instead
+      if (providerName === 'chatgpt') break;
     }
   }
 
-  throw firstError ?? noProviderError();
+  throw firstError ?? unavailableError();
 }
 
 /**
  * Check if any AI provider is available
  */
 export function isAIAvailable(): boolean {
-  const config = getAIConfig();
-  return config.fallbackChain.some((name) => getProvider(name).isAvailable());
+  return buildFallbackChain().some((name) => getProvider(name).isAvailable());
 }
 
 /**
  * Get the name of the first available provider
  */
 export function getActiveProvider(): ProviderName | null {
-  const config = getAIConfig();
-  for (const name of config.fallbackChain) {
+  for (const name of buildFallbackChain()) {
     if (getProvider(name).isAvailable()) {
       return name;
     }
@@ -198,7 +215,9 @@ export function getActiveProvider(): ProviderName | null {
  */
 export function getActiveModelLabel(): string | null {
   const name = getActiveProvider();
+  if (!name && usesOnlyChatGPT()) return 'ChatGPT signed out (type setup)';
   if (!name) return null;
+  if (name === 'chatgpt') return `Using ChatGPT plan (${getProvider(name).defaultModel})`;
   // Groq model ids carry their maker ("openai/gpt-oss-120b"), which reads like a provider
   const model = getProvider(name).defaultModel.split('/').pop();
   return `${PROVIDER_LABELS[name]} ${model}`;

@@ -41,11 +41,22 @@ function loadCredentials(): ProviderCredentials {
   };
 }
 
+/** The provider picked in setup */
+export function getChosenProvider(): ProviderName | undefined {
+  const setting = process.env.DEVFOLIO_PROVIDER?.trim().toLowerCase();
+  return VALID_PROVIDERS.find((name) => name === setting);
+}
+
+/** Someone who picked their ChatGPT plan has not agreed to pay for an API key instead */
+export function usesOnlyChatGPT(): boolean {
+  return getChosenProvider() === 'chatgpt';
+}
+
 /**
  * Providers in the order to try them, starting with the one picked in setup
  */
 function getProviderOrder(): ProviderName[] {
-  const chosen = VALID_PROVIDERS.find((name) => name === process.env.DEVFOLIO_PROVIDER);
+  const chosen = getChosenProvider();
   return chosen ? [chosen, ...VALID_PROVIDERS.filter((name) => name !== chosen)] : VALID_PROVIDERS;
 }
 
@@ -128,7 +139,7 @@ export function getAvailableProviders(): ProviderName[] {
 // Feature-Specific Configuration
 // ═══════════════════════════════════════════════════════════════════════════
 
-const VALID_PROVIDERS: ProviderName[] = ['groq', 'openai', 'anthropic', 'ollama'];
+const VALID_PROVIDERS: ProviderName[] = ['groq', 'openai', 'anthropic', 'ollama', 'chatgpt'];
 const VALID_FEATURES: FeatureType[] = ['research', 'quick', 'chat', 'summary', 'filing'];
 
 /**

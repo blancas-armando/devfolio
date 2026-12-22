@@ -3,10 +3,17 @@
  * Handles various formats: pure JSON, markdown code blocks, mixed text
  */
 
+import { stripControlCodes } from '../utils/html.js';
+
 export interface JsonExtractionResult<T> {
   success: boolean;
   data: T | null;
   error?: string;
+}
+
+/** JSON can hide terminal control codes as escapes like \u001b, so strip them after parsing */
+function parseJson(text: string): unknown {
+  return JSON.parse(text, (_, value) => (typeof value === 'string' ? stripControlCodes(value) : value));
 }
 
 /**
@@ -38,7 +45,7 @@ export function extractJson<T>(
 ): JsonExtractionResult<T> {
   // Strategy 1: Direct parse (content is pure JSON)
   try {
-    const parsed = JSON.parse(content);
+    const parsed = parseJson(content);
     if (!validator || validator(parsed)) {
       return { success: true, data: parsed as T };
     }
@@ -50,7 +57,7 @@ export function extractJson<T>(
   const codeBlockMatch = content.match(/```(?:json)?\s*([\s\S]*?)```/);
   if (codeBlockMatch) {
     try {
-      const parsed = JSON.parse(codeBlockMatch[1].trim());
+      const parsed = parseJson(codeBlockMatch[1].trim());
       if (!validator || validator(parsed)) {
         return { success: true, data: parsed as T };
       }
@@ -63,7 +70,7 @@ export function extractJson<T>(
   const jsonMatch = content.match(/\{[\s\S]*\}/);
   if (jsonMatch) {
     try {
-      const parsed = JSON.parse(jsonMatch[0]);
+      const parsed = parseJson(jsonMatch[0]);
       if (!validator || validator(parsed)) {
         return { success: true, data: parsed as T };
       }
@@ -76,7 +83,7 @@ export function extractJson<T>(
   const repaired = repairJson(content);
   if (repaired) {
     try {
-      const parsed = JSON.parse(repaired);
+      const parsed = parseJson(repaired);
       if (!validator || validator(parsed)) {
         return { success: true, data: parsed as T };
       }

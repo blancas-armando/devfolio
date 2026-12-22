@@ -14,15 +14,17 @@ const chatReply = { choices: [{ message: { content: 'A share.' } }] };
 const claudeReply = { content: [{ type: 'text', text: 'A share.' }], usage: {} };
 
 // Every provider talks to this server, so no test can reach a real API
-let nextReply: { status: number; body: object };
+let nextReply: { status: number; body: object; headers?: Record<string, string> };
 let sentBody: Record<string, any>;
 let baseUrl: string;
+let onRequest = (): void => {};
 
 const server = createServer(async (req, res) => {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk);
   sentBody = JSON.parse(Buffer.concat(chunks).toString());
-  res.writeHead(nextReply.status, { 'content-type': 'application/json' });
+  onRequest();
+  res.writeHead(nextReply.status, { 'content-type': 'application/json', ...nextReply.headers });
   res.end(JSON.stringify(nextReply.body));
 });
 
@@ -36,8 +38,8 @@ afterAll(() => {
   server.close();
 });
 
-function reply(status: number, body: object): void {
-  nextReply = { status, body };
+function reply(status: number, body: object, headers?: Record<string, string>): void {
+  nextReply = { status, body, headers };
 }
 
 beforeEach(() => {
@@ -50,7 +52,10 @@ beforeEach(() => {
   resetAIClient();
 });
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  onRequest = () => {};
+  vi.unstubAllEnvs();
+});
 
 describe('bring your own key', () => {
   it.each([
@@ -81,7 +86,7 @@ describe('bring your own key', () => {
   it('says so when nothing is configured', async () => {
     expect(isAIAvailable()).toBe(false);
     expect(getActiveModelLabel()).toBeNull();
-    await expect(complete(question)).rejects.toThrow('AI features need a key');
+    await expect(complete(question)).rejects.toThrow('AI features need a paid ChatGPT plan or an API key');
   });
 
   it.each([
@@ -91,6 +96,65 @@ describe('bring your own key', () => {
     vi.stubEnv('OPENAI_API_KEY', 'sk-x');
     reply(status, body);
     await expect(complete(question)).rejects.toThrow(message);
+  });
+});
+
+it('shows only the message from a Groq error, and asks again when a tool request was garbled', async () => {
+  vi.stubEnv('GROQ_API_KEY', 'gsk_x');
+  const requests = vi.fn();
+  onRequest = requests;
+  reply(400, { error: { message: 'Failed to call a function', code: 'tool_use_failed' } });
+
+  await expect(complete(question)).rejects.toThrow(/^Groq request failed: Failed to call a function$/);
+  expect(requests).toHaveBeenCalledTimes(3);
+});
+
+describe('a used-up limit', () => {
+  const limited = { error: { message: 'Rate limit reached for model' } };
+  const requests = vi.fn();
+
+  beforeEach(() => {
+    requests.mockReset();
+    onRequest = requests;
+    vi.stubEnv('GROQ_API_KEY', 'gsk_x');
+    vi.stubEnv('OPENAI_API_KEY', 'sk-x');
+    vi.stubEnv('DEVFOLIO_PROVIDER', 'groq');
+  });
+
+  it('says how long a long wait is, without asking again or using another key', async () => {
+    reply(429, limited, { 'retry-after': '42' });
+
+    await expect(complete(question)).rejects.toThrow('Groq limit reached. Try again in 42 seconds.');
+    expect(requests).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits out a short one', async () => {
+    reply(429, limited, { 'retry-after': '0.2' });
+    requests.mockImplementationOnce(() => {}).mockImplementation(() => reply(200, chatReply));
+
+    expect((await complete(question)).content).toBe('A share.');
+    expect(requests).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops waiting when cancelled', async () => {
+    reply(429, limited, { 'retry-after': '14' });
+
+    await expect(complete({ ...question, signal: AbortSignal.timeout(100) })).rejects.toMatchObject({ name: 'TimeoutError' });
+    expect(requests).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('cancelling a request', () => {
+  it('does not hand the question to the next provider', async () => {
+    vi.stubEnv('GROQ_API_KEY', 'gsk_x');
+    vi.stubEnv('OPENAI_API_KEY', 'sk-x');
+    reply(200, chatReply);
+    const controller = new AbortController();
+    const requests = vi.fn(() => controller.abort());
+    onRequest = requests;
+
+    await expect(complete({ ...question, signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(requests).toHaveBeenCalledTimes(1);
   });
 });
 
