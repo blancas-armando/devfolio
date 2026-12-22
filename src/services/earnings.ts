@@ -169,14 +169,14 @@ function getComment(diff: number | null): string | null {
 
 const NOT_PUBLISHED: QuarterlyMetric = { actual: null, consensus: null, diff: null, comment: null };
 
-type EpsQuarter = { quarter: Date | null; epsActual: number | null; epsEstimate: number | null };
+type EpsQuarter = { quarter: Date | null; epsActual?: number | null; epsEstimate: number | null };
 
 /**
  * The last four quarters, newest first. Earnings per share arrive weeks before the full
  * statements, so a quarter may come from either source.
  */
 export function mergeQuarters(statements: StatementRow[], epsHistory: EpsQuarter[]): QuarterlyResults[] {
-  const reported = epsHistory.filter(eps => eps.quarter && eps.epsActual !== null);
+  const reported = epsHistory.filter(eps => eps.quarter && eps.epsActual != null);
   const statementDates = statements.map(row => row.endDate);
   const epsOnlyDates = reported
     .flatMap(eps => eps.quarter ?? [])
