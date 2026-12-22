@@ -50,13 +50,16 @@ src/
 ├── ai/
 │   ├── agent.ts          # Chat agent with tools
 │   ├── client.ts         # Provider selection and fallback
+│   ├── chatgpt/          # Sign in with ChatGPT and token storage
 │   ├── errors.ts         # User-facing provider errors
 │   ├── providers/        # One adapter per AI provider
 │   ├── executor.ts       # Tool execution handler
 │   ├── tools.ts          # AI tool definitions
 │   └── prompts.ts        # System prompts
+├── alerts/               # Checks the watchlist while the app is open, sends to webhooks
 ├── services/
 │   ├── market.ts         # Yahoo Finance: quotes, profiles
+│   ├── market/quoteSummary.ts # Every company lookup goes through this
 │   ├── etf.ts            # ETF profiles and holdings
 │   ├── brief.ts          # Daily market summary (run once a day)
 │   ├── pulse.ts          # Real-time snapshot (run frequently)
@@ -83,7 +86,7 @@ src/
 - **Language**: TypeScript 5.7
 - **UI**: chalk + readline (terminal colors and input)
 - **Data Source**: yahoo-finance2
-- **AI/LLM**: Bring your own key: Groq, OpenAI, Anthropic or Ollama. Each adapter in `ai/providers/` sets its own `defaultModel`
+- **AI/LLM**: The user's paid ChatGPT plan, or their own key: Groq, OpenAI, Anthropic or Ollama. Each adapter in `ai/providers/` sets its own `defaultModel`
 - **Database**: SQLite 3 via better-sqlite3
 - **Build Tool**: tsup
 - **Testing**: Vitest
@@ -112,7 +115,7 @@ src/
 | `add <SYM>` | Add to watchlist |
 | `rm <SYM>` | Remove from watchlist |
 | `clear`, `home` | Clear screen |
-| `setup` | Add or change the AI provider key |
+| `setup` | Sign in with ChatGPT, add or change an AI key, sign out |
 | `?`, `help` | Show help |
 | `q`, `quit` | Exit |
 
@@ -199,14 +202,14 @@ CREATE TABLE portfolio (
 
 ## Environment Variables
 
-Any one of these enables AI features. `setup` saves them to `~/.devfolio/.env`, which wins over the shell.
+Any one of these enables AI features, and so does signing in with ChatGPT, which keeps its tokens in `~/.devfolio/chatgpt.json`. `setup` saves keys to `~/.devfolio/.env`, which wins over the shell. A `.env` in the start folder is not read.
 
 ```env
 GROQ_API_KEY=
 OPENAI_API_KEY=
 ANTHROPIC_API_KEY=
 OLLAMA_URL=http://localhost:11434
-DEVFOLIO_PROVIDER=openai   # which one to try first (groq, openai, anthropic, ollama)
+DEVFOLIO_PROVIDER=openai   # the one to use (chatgpt, groq, openai, anthropic, ollama); others are only used if it has no key
 ```
 
 ## Development
@@ -270,6 +273,6 @@ function displayError(message: string, hint?: string): void {
 ## Common Issues
 
 1. **Rate Limiting** - Yahoo Finance limits requests; use caching
-2. **API Key Missing** - One provider key is required for AI features; type `setup` in the app
+2. **API Key Missing** - AI features need a ChatGPT sign-in or one provider key; type `setup` in the app
 3. **Network Errors** - Services return null; display handles gracefully
 4. **Large Headers** - Use curl for article fetching (Node http parser limits)
