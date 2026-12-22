@@ -18,8 +18,9 @@ import React from 'react';
 import { Box as InkBox, Text } from 'ink';
 import { PanelContext, type PanelContextValue } from './context.js';
 import { borders, visibleLength } from '../../../design/borders.js';
-import { palette } from '../../../design/tokens.js';
+import { palette, semantic } from '../../../design/tokens.js';
 import { width as widthConstants } from '../../../design/spacing.js';
+import { useWindowSize } from '../../../design/useWindowSize.js';
 
 export type PanelWidth = 'compact' | 'standard' | 'full' | number;
 
@@ -50,7 +51,20 @@ export function Panel({
   titleColor = palette.accent,
   marginY = 1,
 }: PanelProps): React.ReactElement {
+  const { columns } = useWindowSize();
   const resolvedWidth = resolveWidth(width);
+
+  // A box wider than the window wraps into broken lines
+  if (columns < resolvedWidth) {
+    return (
+      <InkBox marginTop={marginY} marginBottom={marginY}>
+        <Text color={semantic.warning}>
+          This needs {resolvedWidth} columns. Widen the window and try again.
+        </Text>
+      </InkBox>
+    );
+  }
+
   const innerWidth = resolvedWidth - 2; // Account for left/right border chars
   const contentWidth = innerWidth - 2; // Account for padding
 
@@ -98,12 +112,16 @@ export function PanelRow({ children, padding = 1 }: PanelRowProps): React.ReactE
   const { innerWidth, borderColor } = React.useContext(PanelContext);
 
   return (
-    <InkBox flexDirection="row">
-      <Text color={borderColor}>{borders.vertical}</Text>
-      <InkBox width={innerWidth} paddingLeft={padding} paddingRight={padding}>
-        {children}
-      </InkBox>
-      <Text color={borderColor}>{borders.vertical}</Text>
+    <InkBox
+      width={innerWidth + 2}
+      borderStyle="round"
+      borderTop={false}
+      borderBottom={false}
+      borderColor={borderColor}
+      paddingLeft={padding}
+      paddingRight={padding}
+    >
+      {children}
     </InkBox>
   );
 }

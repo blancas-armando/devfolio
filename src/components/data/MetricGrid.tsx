@@ -38,8 +38,8 @@ export interface MetricGridProps {
 export function MetricGrid({
   metrics,
   columns = 2,
-  columnWidth = 35,
-  labelWidth = 14,
+  columnWidth = 33,
+  labelWidth = 18,
   gap = 2,
   loading = false,
   loadingCount = 6,
