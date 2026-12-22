@@ -69,6 +69,18 @@ export const toolSchemas = {
     symbol: symbolSchema,
   }),
 
+  read_filing: z.object({
+    symbol: symbolSchema,
+    topic: z.string().min(1, 'Topic cannot be empty'),
+    form: z.enum(['10-K', '10-Q', '20-F', '40-F', '8-K', '6-K']).nullish(),
+  }),
+
+  get_market: z.object({}),
+
+  get_events: z.object({
+    symbols: symbolsArraySchema,
+  }),
+
   get_options: z.object({
     symbol: symbolSchema,
   }),
@@ -105,6 +117,11 @@ export const toolSchemas = {
     symbol: symbolSchema,
     shares: sharesSchema,
     cost_basis: costBasisSchema,
+  }),
+
+  sell_holding: z.object({
+    symbol: symbolSchema,
+    shares: sharesSchema,
   }),
 } as const;
 

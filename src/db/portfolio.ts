@@ -90,6 +90,36 @@ export function removeHoldingsOf(symbol: string): Holding[] {
   return removed;
 }
 
+/** How many shares of a symbol are owned, bought at once or in parts */
+export function sharesOwned(symbol: string): number {
+  const total = getHoldings().filter(holding => holding.symbol === symbol).reduce((sum, { shares }) => sum + shares, 0);
+  return Number(total.toFixed(8));
+}
+
+/** Fractions of a share don't add up exactly, so less than this is nothing */
+const NO_SHARES = 1e-8;
+
+/** Take out sold shares, the ones bought first going first. False, with nothing changed, when there are fewer */
+export function sellShares(symbol: string, shares: number): boolean {
+  if (shares > sharesOwned(symbol) + NO_SHARES) return false;
+
+  const db = getDb();
+  const holdings = db
+    .prepare('SELECT id, symbol, shares, cost_basis FROM holdings WHERE symbol = ? ORDER BY added_at, id')
+    .all(symbol) as HoldingRow[];
+
+  db.transaction(() => {
+    let toSell = shares;
+    for (const holding of holdings) {
+      const kept = holding.shares - Math.min(holding.shares, toSell);
+      toSell -= holding.shares - kept;
+      if (kept > NO_SHARES) updateHolding(holding.id, kept, holding.cost_basis);
+      else removeHolding(holding.id);
+    }
+  })();
+  return true;
+}
+
 export function updateHolding(
   id: number,
   shares: number,

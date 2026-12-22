@@ -101,6 +101,8 @@ export interface ToolCall {
 export interface ToolResult {
   name: string;
   result: unknown;
+  /** What was saved, for the user to read; missing when nothing was */
+  changed?: string;
   display?: 'watchlist' | 'portfolio' | 'stock' | 'options' | 'earnings' | 'news' | 'dashboard' | 'etf' | 'etf-compare' | 'stock-compare' | 'filings';
 }
 

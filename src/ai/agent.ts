@@ -5,6 +5,7 @@
  */
 
 import { complete } from './client.js';
+import { describeActivity } from './activity.js';
 import { tools, type ToolName } from './tools.js';
 import { executeTool } from './executor.js';
 import { buildContextualPrompt, buildFinancialContext } from './prompts.js';
@@ -29,6 +30,8 @@ const HISTORY_MESSAGES = 10;
 export interface AgentResponse {
   message: string;
   toolResults: ToolResult[];
+  /** What was really looked up */
+  activity: string;
   sessionId?: number;
   learnedPreferences: LearnedPreference[];
 }
@@ -118,12 +121,14 @@ function processConversation(
 export interface ChatOptions {
   /** Once aborted, no further tool runs and nothing about the question is kept */
   signal?: AbortSignal;
+  /** Told about each change as soon as it is saved, because the answer may still fail or be cancelled */
+  onChange?: (change: string) => void;
 }
 
 /**
  * Answer a question with tool support and memory
  */
-export async function chat(userMessage: string, { signal }: ChatOptions = {}): Promise<AgentResponse> {
+export async function chat(userMessage: string, { signal, onChange }: ChatOptions = {}): Promise<AgentResponse> {
   const session = getActiveSession();
   const messages = buildMessages(userMessage, session.id);
   const toolResults: ToolResult[] = [];
@@ -141,7 +146,8 @@ export async function chat(userMessage: string, { signal }: ChatOptions = {}): P
     for (const toolCall of response.toolCalls) {
       // Tools can change the watchlist and portfolio
       signal?.throwIfAborted();
-      const result = await executeTool(toolCall.name as ToolName, toolCall.arguments);
+      const result = await executeTool(toolCall.name as ToolName, toolCall.arguments, signal);
+      if (result.changed) onChange?.(result.changed);
       toolResults.push(result);
       messages.push({ role: 'tool', toolCallId: toolCall.id, content: JSON.stringify(result.result) });
     }
@@ -157,7 +163,7 @@ export async function chat(userMessage: string, { signal }: ChatOptions = {}): P
   const message = response.content ?? '';
   const learnedPreferences = processConversation(session.id, userMessage, message, allToolCalls, toolResults);
 
-  return { message, toolResults, sessionId: session.id, learnedPreferences };
+  return { message, toolResults, activity: describeActivity(allToolCalls, toolResults), sessionId: session.id, learnedPreferences };
 }
 
 /**

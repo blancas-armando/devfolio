@@ -25,8 +25,13 @@ beforeEach(() => {
   vi.spyOn(yahooFinance, 'fundamentalsTimeSeries').mockResolvedValue([
     { date: new Date('2026-09-30'), netIncome: 1, operatingCashFlow: 3e12, capitalExpenditure: -1e12 },
   ] as never);
+  vi.spyOn(yahooFinance, 'quote').mockResolvedValue([
+    { symbol: '^GSPC', regularMarketPrice: 7000, regularMarketChangePercent: 0.9 },
+    { symbol: 'XLK', regularMarketPrice: 200, regularMarketChangePercent: 1.8 },
+  ] as never);
   vi.spyOn(yahooFinance, 'quoteSummary').mockResolvedValue({
     price: { symbol: 'TSM', regularMarketPrice: 345, currency: 'USD' },
+    summaryProfile: { sector: 'Technology' },
     financialData: { financialCurrency: 'TWD' },
     earningsHistory: { history: [{ quarter: new Date('2026-09-30'), epsActual: 4.6, epsEstimate: 4.52, surprisePercent: 0.0167 }] },
   } as never);
@@ -47,6 +52,20 @@ it('explains a move when only the news fails', async () => {
   } as never);
 
   expect(await explainMovement('TSM')).toMatchObject({ headline: 'Up', currency: 'USD' });
+});
+
+it('compares a move with the sector and the market, and sends every headline', async () => {
+  vi.spyOn(yahooFinance, 'search').mockResolvedValue({
+    news: Array.from({ length: 10 }, (_, i) => ({ title: `Story ${i}`, publisher: 'A', providerPublishTime: new Date('2026-12-21') })),
+  } as never);
+  vi.mocked(complete).mockResolvedValue({
+    content: JSON.stringify({ headline: 'Up', explanation: 'Because', factors: [], newsContext: [] }),
+  } as never);
+  await explainMovement('TSM');
+
+  expect(promptSent()).toContain('Technology sector today: +1.80%');
+  expect(promptSent()).toContain('S&P 500 today: +0.90%');
+  expect(promptSent()).toContain('2026-12-21: Story 9');
 });
 
 it('gives the AI adjusted earnings as adjusted, free cash flow and the right currencies', async () => {
