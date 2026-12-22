@@ -8,6 +8,7 @@ import React from 'react';
 import { Box as InkBox, Text } from 'ink';
 import type { ChatMessage, ChatSession, ConversationSymbol } from '../../db/memory.js';
 import { Panel, PanelRow, Section } from '../../components/core/Panel/index.js';
+import { toWords } from '../../components/output/WrappedText.js';
 import { palette, semantic } from '../../design/tokens.js';
 
 type RecallMode = 'messages' | 'search' | 'symbols' | 'sessions';
@@ -35,6 +36,12 @@ function formatRelativeDate(date: Date): string {
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
+// Put an answer on one line, without its Markdown marks
+function toPreview(text: string): string {
+  const withoutLineMarks = text.replace(/^\s*(?:#{1,6}|[-*]) +/gm, '');
+  return toWords(withoutLineMarks).map(word => word.map(span => span.text).join('')).join(' ');
+}
+
 // Truncate content with ellipsis
 function truncate(text: string, maxLen: number): string {
   if (text.length <= maxLen) return text;
@@ -53,7 +60,7 @@ function MessageRow({ message }: { message: ChatMessage }): React.ReactElement {
         <Text color={palette.textTertiary}>{prefix}</Text>
       </InkBox>
       <InkBox width={50}>
-        <Text color={color}>{truncate(message.content, 48)}</Text>
+        <Text color={color}>{truncate(toPreview(message.content), 48)}</Text>
       </InkBox>
       <Text color={palette.textTertiary}>{formatRelativeDate(message.createdAt)}</Text>
     </PanelRow>
@@ -91,7 +98,7 @@ function SymbolRow({ symbol }: { symbol: ConversationSymbol }): React.ReactEleme
         <Text color={palette.textTertiary}>{formatRelativeDate(symbol.mentionedAt)}</Text>
       </InkBox>
       <Text color={palette.textSecondary}>
-        {symbol.context ? truncate(symbol.context, 40) : '-'}
+        {symbol.context ? truncate(toPreview(symbol.context), 36) : '-'}
       </Text>
     </PanelRow>
   );

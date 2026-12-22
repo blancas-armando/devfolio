@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback } from 'react';
 import type { Message, ToolResult } from '../types/index.js';
 import { chat } from '../ai/agent.js';
 
@@ -22,10 +22,6 @@ export function useChat(): UseChatResult {
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Use ref to access current messages without recreating callback
-  const messagesRef = useRef(messages);
-  messagesRef.current = messages;
-
   const sendMessage = useCallback(async (input: string): Promise<ChatResponse | null> => {
     if (isProcessing) return null;
 
@@ -37,7 +33,7 @@ export function useChat(): UseChatResult {
     setMessages((prev) => [...prev, userMessage]);
 
     try {
-      const response = await chat(input, messagesRef.current);
+      const response = await chat(input);
 
       setAssistantMessage(response.message);
 

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Box as InkBox, Text } from 'ink';
+import { Box as InkBox, Static, Text } from 'ink';
 import type {
   OutputBlock as OutputBlockType,
   TextOutputBlock,
@@ -10,6 +10,7 @@ import type {
 } from '../../app/types.js';
 import { StreamingText } from './StreamingText.js';
 import { ErrorMessage, CommandEcho } from './MessageBlock.js';
+import { ErrorBoundary } from '../ErrorBoundary.js';
 import { palette } from '../../design/tokens.js';
 
 interface TextBlockProps {
@@ -47,7 +48,10 @@ function ComponentBlock({ block }: ComponentBlockProps): React.ReactElement {
           <Text color={palette.textSecondary} dimColor>{block.label}</Text>
         </InkBox>
       )}
-      {block.component}
+      {/* One screen that can't be drawn must not close the app */}
+      <ErrorBoundary fallback={<ErrorMessage message="This screen could not be shown" tryCommands={['help']} />}>
+        {block.component}
+      </ErrorBoundary>
     </InkBox>
   );
 }
@@ -123,9 +127,11 @@ export function OutputStream({
 }: OutputStreamProps): React.ReactElement {
   return (
     <InkBox flexDirection="column">
-      {blocks.map(block => (
-        <OutputBlock key={block.id} block={block} />
-      ))}
+      {/* Printed once, so long output scrolls like in any terminal instead of being redrawn.
+          Static remembers how many blocks it printed, so it has to start again after a clear: the first block is new then. */}
+      <Static key={blocks[0]?.id} items={blocks}>
+        {block => <OutputBlock key={block.id} block={block} />}
+      </Static>
 
       {isStreaming && streamingContent && (
         <InkBox marginTop={1} marginLeft={2}>

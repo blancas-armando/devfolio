@@ -1,4 +1,4 @@
-import { buildConversationContext, getRecentSymbols } from '../db/memory.js';
+import { getAllTrackedSymbols } from '../db/memory.js';
 import { buildPreferenceContext } from '../db/preferences.js';
 import { getWatchlist } from '../db/watchlist.js';
 import { getHoldings } from '../db/portfolio.js';
@@ -14,30 +14,19 @@ export const DEMO_CONTEXT = `The user is viewing a demo. The watchlist contains:
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
- * Build contextual system prompt with memory and preferences
+ * Build contextual system prompt with preferences and symbols from earlier conversations
  */
-export function buildContextualPrompt(sessionId?: number): string {
+export function buildContextualPrompt(): string {
   const parts: string[] = [SYSTEM_PROMPT];
 
-  // Add user preferences context
   const prefContext = buildPreferenceContext();
   if (prefContext) {
     parts.push('\n' + prefContext);
   }
 
-  // Add conversation context if session exists
-  if (sessionId) {
-    const convContext = buildConversationContext(sessionId);
-    if (convContext) {
-      parts.push('\nCONVERSATION CONTEXT:\n' + convContext);
-    }
-  }
-
-  // Add recently discussed symbols
-  const recentSymbols = getRecentSymbols(5);
+  const recentSymbols = getAllTrackedSymbols(5);
   if (recentSymbols.length > 0) {
-    const symbolList = recentSymbols.map(s => s.symbol).join(', ');
-    parts.push(`\nRECENTLY DISCUSSED: ${symbolList}`);
+    parts.push(`\nRECENTLY DISCUSSED: ${recentSymbols.map(s => s.symbol).join(', ')}`);
   }
 
   return parts.join('\n');
@@ -73,33 +62,4 @@ export function buildFinancialContext(): string {
   }
 
   return parts.join('\n');
-}
-
-/**
- * Build full context for AI requests
- */
-export function buildFullContext(sessionId?: number): string {
-  const parts: string[] = [];
-
-  // Add preference context
-  const prefContext = buildPreferenceContext();
-  if (prefContext) {
-    parts.push(prefContext);
-  }
-
-  // Add financial context
-  const finContext = buildFinancialContext();
-  if (finContext) {
-    parts.push(finContext);
-  }
-
-  // Add conversation context
-  if (sessionId) {
-    const convContext = buildConversationContext(sessionId);
-    if (convContext) {
-      parts.push('CONVERSATION CONTEXT:\n' + convContext);
-    }
-  }
-
-  return parts.join('\n\n');
 }

@@ -101,12 +101,12 @@ function EmptyPreferences(): React.ReactElement {
 }
 
 // Reset confirmation view
-function ResetConfirmation({ count, key }: { count: number; key?: string }): React.ReactElement {
+function ResetConfirmation({ count, preference }: { count: number; preference?: string }): React.ReactElement {
   return (
     <Panel width={50} title="Preferences Reset">
       <PanelRow>
         <Text color={semantic.positive}>
-          {key ? `Cleared "${formatKey(key)}" preference` : `Cleared ${count} preference${count !== 1 ? 's' : ''}`}
+          {preference ? `Cleared "${formatKey(preference)}" preference` : `Cleared ${count} preference${count !== 1 ? 's' : ''}`}
         </Text>
       </PanelRow>
       <PanelRow><Text> </Text></PanelRow>
@@ -127,7 +127,7 @@ export function PreferencesView({
 }: PreferencesViewProps): React.ReactElement {
   // Show reset confirmation
   if (mode === 'reset' || mode === 'reset-key') {
-    return <ResetConfirmation count={resetCount} key={resetKey} />;
+    return <ResetConfirmation count={resetCount} preference={resetKey} />;
   }
 
   // Show empty state

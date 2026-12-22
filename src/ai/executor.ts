@@ -1,13 +1,40 @@
 import type { ToolName } from './tools.js';
 import type { ToolResult } from '../types/index.js';
 import { getWatchlist, addToWatchlist, removeFromWatchlist } from '../db/watchlist.js';
-import { getPortfolio, addHolding } from '../db/portfolio.js';
-import { getQuote, compareStocks } from '../services/market.js';
+import { addHolding } from '../db/portfolio.js';
+import { describePortfolio } from './describePortfolio.js';
+import { getCompanyProfile, getQuote, getNewsFeed, compareStocks } from '../services/market.js';
+import { getOptionsOverview } from '../services/options.js';
+import { getCryptoQuote } from '../services/crypto.js';
 import { getETFProfile, compareETFs } from '../services/etf.js';
 import { getRecentFilings } from '../services/sec.js';
 import { validateToolArgs, isValidToolName, type ToolArgs } from './schemas.js';
 
+const PRICE_LISTS = ['historicalPrices', 'historicalData'];
+const NOT_FOR_AI = [...PRICE_LISTS, 'description', 'website', 'employees', 'sharesOutstanding', 'floatShares'];
+
+/** Keep results short, and leave out missing values so the AI can't read them as numbers */
+function compact(data: object, leaveOut: string[]): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(data)
+      .filter(([key, value]) => value != null && !leaveOut.includes(key))
+      .map(([key, value]) => [key, typeof value === 'number' ? Number(value.toPrecision(6)) : value])
+  );
+}
+
+/** Run a tool; a failure becomes an error the AI can explain instead of ending the chat */
 export async function executeTool(
+  name: ToolName,
+  args: Record<string, unknown>
+): Promise<ToolResult> {
+  try {
+    return await runTool(name, args);
+  } catch (error) {
+    return { name, result: { error: error instanceof Error ? error.message : 'The lookup failed' } };
+  }
+}
+
+async function runTool(
   name: ToolName,
   args: Record<string, unknown>
 ): Promise<ToolResult> {
@@ -34,7 +61,7 @@ export async function executeTool(
   switch (name) {
     case 'show_dashboard': {
       const watchlist = getWatchlist();
-      const portfolio = await getPortfolio();
+      const portfolio = await describePortfolio();
       return {
         name,
         result: { watchlist, portfolio },
@@ -64,18 +91,33 @@ export async function executeTool(
 
     case 'lookup_stock': {
       const { symbol } = validatedArgs as ToolArgs<'lookup_stock'>;
-      const quote = await getQuote(symbol);
+      const stock = await getCompanyProfile(symbol) ?? await getQuote(symbol);
       return {
         name,
-        result: quote,
+        result: stock ? compact(stock, NOT_FOR_AI) : { error: `Could not find a price for ${symbol}` },
         display: 'stock',
       };
+    }
+
+    case 'get_options': {
+      const { symbol } = validatedArgs as ToolArgs<'get_options'>;
+      const overview = await getOptionsOverview(symbol);
+      return {
+        name,
+        result: overview ? compact(overview, []) : { error: `Could not find options for ${symbol}` },
+      };
+    }
+
+    case 'get_crypto': {
+      const { symbol } = validatedArgs as ToolArgs<'get_crypto'>;
+      const quote = await getCryptoQuote(symbol);
+      return { name, result: quote ? compact(quote, []) : { error: `There is no coin called ${symbol}` } };
     }
 
     case 'add_holding': {
       const { symbol, shares, cost_basis } = validatedArgs as ToolArgs<'add_holding'>;
       const holding = addHolding(symbol, shares, cost_basis);
-      const portfolio = await getPortfolio();
+      const portfolio = await describePortfolio();
       return {
         name,
         result: { holding, portfolio },
@@ -84,7 +126,7 @@ export async function executeTool(
     }
 
     case 'show_portfolio': {
-      const portfolio = await getPortfolio();
+      const portfolio = await describePortfolio();
       return {
         name,
         result: portfolio,
@@ -93,10 +135,11 @@ export async function executeTool(
     }
 
     case 'get_news': {
-      // For now, return a placeholder - can integrate news API later
+      const { symbol } = validatedArgs as ToolArgs<'get_news'>;
+      const articles = await getNewsFeed(symbol ? [symbol] : []);
       return {
         name,
-        result: { message: 'News feature coming soon' },
+        result: { articles },
         display: 'news',
       };
     }
@@ -112,7 +155,7 @@ export async function executeTool(
       }
       return {
         name,
-        result: { symbol, etf },
+        result: { symbol, etf: compact(etf, PRICE_LISTS) },
         display: 'etf',
       };
     }
@@ -128,7 +171,7 @@ export async function executeTool(
       }
       return {
         name,
-        result: { symbols: etfs.map(e => e.symbol), etfs },
+        result: { symbols: etfs.map(e => e.symbol), etfs: etfs.map(e => compact(e, PRICE_LISTS)) },
         display: 'etf-compare',
       };
     }
@@ -144,14 +187,14 @@ export async function executeTool(
       }
       return {
         name,
-        result: { symbols: profiles.map(p => p.symbol), profiles },
+        result: { symbols: profiles.map(p => p.symbol), profiles: profiles.map(p => compact(p, NOT_FOR_AI)) },
         display: 'stock-compare',
       };
     }
 
     case 'get_filings': {
       const { symbol } = validatedArgs as ToolArgs<'get_filings'>;
-      const filings = await getRecentFilings(symbol, ['10-K', '10-Q', '8-K'], 15);
+      const filings = await getRecentFilings(symbol, ['10-K', '10-Q', '8-K', '20-F', '6-K'], 15);
       if (!filings || filings.length === 0) {
         return {
           name,

@@ -18,7 +18,7 @@ vi.mock('./index.js', () => ({
   getDb: () => mockDb,
 }));
 
-import { extractSymbolsFromText, buildConversationContext } from './memory.js';
+import { extractSymbolsFromText } from './memory.js';
 
 describe('Memory System', () => {
   beforeEach(() => {
