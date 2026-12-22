@@ -3,7 +3,7 @@ import Database from 'better-sqlite3';
 import { initializeSchema } from '../db/schema.js';
 import { addHolding, getPortfolio } from '../db/portfolio.js';
 import { clearCache, nullIfUnknownSymbol, yahooFinance } from './market/client.js';
-import { findUnknownSymbols, getCompanyProfile, getEventsCalendar, getIntradayData, getPerformanceReturns, getQuote, getQuotes } from './market.js';
+import { findUnknownSymbols, getCompanyProfile, getEventsCalendar, getIntradayData, getPerformanceReturns, getQuote, getQuotes, searchSymbol } from './market.js';
 
 let db: Database.Database;
 vi.mock('../db/index.js', () => ({ getDb: () => db }));
@@ -66,6 +66,32 @@ describe('checking symbols', () => {
   });
 });
 
+describe('searching a company', () => {
+  function yahooFinds(...quotes: Array<[symbol: string, quoteType: string, longname?: string]>) {
+    vi.spyOn(yahooFinance, 'search').mockResolvedValue({
+      quotes: [
+        ...quotes.map(([symbol, quoteType, longname]) => ({ symbol, quoteType, longname, shortname: 'Short' })),
+        { index: 'a startup', name: 'Not traded' },
+      ],
+    } as never);
+  }
+
+  it('leaves out what only shares the name', async () => {
+    yahooFinds(['F', 'EQUITY', 'Ford Motor Company'], ['SF=F', 'FUTURE'], ['F.TO', 'EQUITY'], ['F-PD', 'EQUITY'], ['FORDX', 'ETF'], ['FORD', 'EQUITY']);
+    expect(await searchSymbol('ford motor')).toEqual([{ symbol: 'F', name: 'Ford Motor Company' }, { symbol: 'FORD', name: 'Short' }]);
+  });
+
+  it('still finds a company listed only abroad', async () => {
+    yahooFinds(['005930.KS', 'EQUITY', 'Samsung Electronics']);
+    expect(await searchSymbol('samsung')).toEqual([{ symbol: '005930.KS', name: 'Samsung Electronics' }]);
+  });
+
+  it('finds nothing during an outage', async () => {
+    vi.spyOn(yahooFinance, 'search').mockRejectedValue(OUTAGE);
+    expect(await searchSymbol('tesla')).toEqual([]);
+  });
+});
+
 function yahooChart(bars: Array<[string, number]>, meta: object = {}) {
   vi.spyOn(yahooFinance, 'chart').mockResolvedValue({
     meta: { gmtoffset: -18000, ...meta },
@@ -117,6 +143,16 @@ describe('company numbers', () => {
     expect(await getCompanyProfile('MSFT')).toMatchObject({
       operatingCashFlow: 196, capitalExpenditures: 136, freeCashFlow: 60, debtToEquity: 0.28465, profitMargin: null,
     });
+  });
+
+  it('has a price every few minutes for charts of 1 and 5 days', async () => {
+    yahooCompany({ price: { regularMarketPrice: 102, currency: 'USD' } });
+    const days = ['14', '15', '16', '17', '18', '21'];
+    yahooChart(days.flatMap(day => [[`2026-12-${day}T14:30:00Z`, Number(day)], [`2026-12-${day}T14:35:00Z`, Number(day)]]));
+
+    expect((await getCompanyProfile('AAPL', '1d'))?.historicalPrices).toEqual([21, 21]);
+    expect((await getCompanyProfile('AAPL', '5d'))?.historicalPrices).toEqual([15, 15, 16, 16, 17, 17, 18, 18, 21, 21]);
+    expect(vi.mocked(yahooFinance.chart).mock.calls.filter(([, options]) => options.interval === '5m')).toHaveLength(2);
   });
 
   it('treats a 52-week low of 0 as missing', async () => {

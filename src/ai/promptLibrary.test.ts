@@ -15,7 +15,6 @@ import {
   buildWhyPrompt,
   buildEarningsPrompt,
   buildQuickTakePrompt,
-  buildSentimentPrompt,
   buildPortfolioPrompt,
   buildWatchlistPrompt,
   buildStockComparisonPrompt,
@@ -310,20 +309,6 @@ describe('Prompt Library', () => {
     it('should specify character limits', () => {
       expect(prompt).toContain('max 80 chars');
       expect(prompt).toContain('max 50 chars');
-    });
-  });
-
-  describe('Sentiment Prompt', () => {
-    const prompt = buildSentimentPrompt('Headline 1\nHeadline 2', 'Market');
-
-    it('should include sentiment scale', () => {
-      expect(prompt).toContain('SENTIMENT SCALE');
-      expect(prompt).toContain('very_bullish');
-      expect(prompt).toContain('+80 to +100');
-    });
-
-    it('should include mood examples', () => {
-      expect(prompt).toContain('cautious optimism');
     });
   });
 

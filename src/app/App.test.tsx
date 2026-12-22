@@ -9,18 +9,31 @@ import { getHistory } from '../db/history.js';
 import { closeDb } from '../db/index.js';
 import { getHoldings } from '../db/portfolio.js';
 import { getWatchlist } from '../db/watchlist.js';
-import { findUnknownSymbols, getCompanyProfile, getQuote } from '../services/market.js';
+import { AIProviderError } from '../ai/errors.js';
+import { findUnknownSymbols, getCompanyProfile, getNewsFeed, getQuote, searchSymbol } from '../services/market.js';
 import { getRecentFilings, SEC_OUTAGE } from '../services/sec.js';
+import { getFinancialStatements } from '../services/financials.js';
+import { getHistoricalAnalysis } from '../services/history.js';
+import { getOptionsChain, getOptionsOverview } from '../services/options.js';
 import { App } from './App.js';
 
 const KNOWN = ['AAPL', 'MSFT', 'GOOGL', 'BRK-B', '7203.T'];
 
 vi.mock('../ai/agent.js', () => ({ chat: vi.fn() }));
+vi.mock('../ai/client.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../ai/client.js')>(),
+  isAIAvailable: vi.fn(() => false),
+}));
+vi.mock('../services/financials.js', () => ({ getFinancialStatements: vi.fn(async () => null) }));
+vi.mock('../services/history.js', () => ({ getHistoricalAnalysis: vi.fn(async () => null) }));
+vi.mock('../services/options.js', () => ({ getOptionsChain: vi.fn(async () => null), getOptionsOverview: vi.fn(async () => null) }));
 vi.mock('../services/market.js', async importOriginal => ({
   ...await importOriginal<typeof import('../services/market.js')>(),
   findUnknownSymbols: vi.fn(),
   getCompanyProfile: vi.fn(),
+  getNewsFeed: vi.fn(async () => []),
   getQuote: vi.fn(),
+  searchSymbol: vi.fn(),
 }));
 vi.mock('../services/sec.js', async importOriginal => ({
   ...await importOriginal<typeof import('../services/sec.js')>(),
@@ -45,6 +58,8 @@ beforeEach(async () => {
   vi.mocked(findUnknownSymbols).mockImplementation(async symbols => symbols.filter(symbol => !KNOWN.includes(symbol)));
   vi.mocked(getQuote).mockImplementation(async symbol =>
     KNOWN.includes(symbol) ? { symbol, price: 1, change: 0, changePercent: 0, volume: 0 } : null);
+  vi.mocked(searchSymbol).mockResolvedValue([]);
+  vi.mocked(getNewsFeed).mockClear();
   vi.mocked(getCompanyProfile).mockReset().mockResolvedValue(null);
   vi.mocked(chat).mockReset().mockResolvedValue({ message: 'An answer', toolResults: [], activity: 'Looked up: nothing. Changed: nothing', learnedPreferences: [] });
   app = render(<App version="0" onSetup={() => {}} />);
@@ -111,9 +126,86 @@ describe('holdings and watchlist', () => {
     vi.mocked(findUnknownSymbols).mockRejectedValueOnce(new Error('offline'));
     const output = await run('add AAPL NOT/REAL');
     expect(output).toContain('Added AAPL');
-    expect(output).toContain('Symbol not found: NOT/REAL');
+    expect(output).toContain('No symbol NOT/REAL');
     expect(getWatchlist()).toEqual(['AAPL']);
   });
+});
+
+describe('company names', () => {
+  it('suggests the symbol in every command that takes one, and picks nothing', async () => {
+    vi.mocked(getRecentFilings).mockResolvedValue([]);
+    vi.mocked(searchSymbol).mockResolvedValue([{ symbol: 'TSLA', name: 'Tesla, Inc.' }]);
+
+    for (const command of ['s', 'fin', 'hist', 'filings', 'add', 'options', 'chain']) {
+      const output = await run(`${command} tesla`);
+      expect(output, command).toContain('No symbol TESLA. Did you mean TSLA (Tesla, Inc.)?');
+      expect(output, command).toContain(`${command} TSLA`);
+    }
+    expect(getWatchlist()).toEqual([]);
+    expect(getCompanyProfile).not.toHaveBeenCalledWith('TSLA', undefined);
+    expect([getFinancialStatements, getHistoricalAnalysis, getOptionsOverview, getOptionsChain].map(lookup => vi.mocked(lookup).mock.calls.length)).toEqual([1, 1, 1, 1]);
+  });
+
+  it('handles names that are too long for a symbol or have two words', async () => {
+    vi.mocked(searchSymbol).mockResolvedValue([{ symbol: 'GOOG', name: 'Alphabet Inc.' }]);
+    expect(await run('s google')).toContain('Did you mean GOOG');
+    expect(await run('s home depot')).toContain('No symbol HOME DEPOT');
+  });
+
+  it('says what to use when the search finds nothing', async () => {
+    expect(await run('s google')).toContain('Use the ticker symbol, like NFLX for Netflix');
+    expect(await run('options zzzzq')).toContain('No symbol ZZZZQ');
+  });
+
+  it('does not call a real symbol unknown when it only lacks data', async () => {
+    expect(await run('options brk.b')).toContain('BRK-B has no options');
+    vi.mocked(findUnknownSymbols).mockRejectedValueOnce(new Error('offline'));
+    expect(await run('options zzzzq')).toContain('ZZZZQ has no options');
+  });
+});
+
+describe('without AI', () => {
+  beforeEach(() => {
+    vi.mocked(chat).mockRejectedValue(new AIProviderError('AI features need a key'));
+  });
+
+  it('offers free commands for the symbols in a question', async () => {
+    const output = await run('what is nvda doing today?');
+    expect(output).toContain('AI features need a key');
+    expect(output).toContain('Without AI, try: s NVDA, news NVDA, brief');
+    expect(await run('is the market going up')).toContain('Without AI, try: brief');
+  });
+
+  it('does not invite questions', () => {
+    expect(app.lastFrame()).not.toContain('ask anything...');
+  });
+});
+
+describe('news', () => {
+  it('names only the symbols it covers', async () => {
+    const output = await run('news AAPL MSFT NVDA TSLA AMZN META GOOGL AAPL');
+    expect(output).toContain('News: AAPL, MSFT, NVDA, TSLA, AMZN ');
+    expect(output).toContain('Covers 5 of 7 symbols. For more, type: news META GOOGL');
+  });
+
+  it("covers the user's own stocks", async () => {
+    expect(await run('news watchlist')).toContain('Your watchlist is empty');
+    expect(await run('news portfolio')).toContain('Your portfolio is empty');
+    expect(getNewsFeed).not.toHaveBeenCalled();
+
+    await run('add AAPL');
+    await run('add 5 MSFT at 420');
+    await run('news watchlist');
+    await run('news portfolio');
+    expect(vi.mocked(getNewsFeed).mock.calls).toEqual([[['AAPL']], [['MSFT']]]);
+  });
+});
+
+it('says plainly that an alert at a chosen price is not possible', async () => {
+  const output = await run('alert NVDA below 120');
+  expect(output).toContain("can't alert you at a price you choose, so nothing was set");
+  expect(output).toContain('add NVDA');
+  expect(await run('alerts')).toContain('Webhook Commands');
 });
 
 describe('what a line means', () => {

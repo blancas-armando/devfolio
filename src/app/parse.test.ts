@@ -3,7 +3,7 @@ import {
   isSymbol, parseCompareCommand, parseFinancialsCommand, parseStockCommand, parseStockCompareCommand, splitList, toSymbol,
 } from '../cli/commands.js';
 import {
-  containsApiKey, isSentence, parseCount, parseHoldingRemoval, parseNewHoldings, parseSale, parsePulseSetting, withoutWatchlistPhrase,
+  containsApiKey, freeCommandsFor, isPriceAlert, isSentence, parseCount, parseHoldingRemoval, parseNewHoldings, parseSale, parsePulseSetting, withoutWatchlistPhrase,
 } from './parse.js';
 
 describe('symbols', () => {
@@ -54,6 +54,28 @@ describe('isSentence', () => {
       expect(isSentence(input), input).toBe(false);
     }
   });
+});
+
+it('runs every form of fin and hist instead of asking the AI', () => {
+  for (const type of ['', ' income', ' is', ' balance', ' bs', ' cashflow', ' cf']) {
+    for (const period of ['', ' q', ' quarterly']) {
+      const input = `fin AAPL${type}${period}`;
+      expect(parseFinancialsCommand(input), input).not.toBeNull();
+      expect(isSentence(input), input).toBe(false);
+    }
+  }
+  expect(isSentence('hist AAPL quarterly')).toBe(false);
+});
+
+it('knows a wish for a price alert from the alert commands', () => {
+  for (const input of ['alert NVDA below 120', 'alerts NVDA', 'alert me when NVDA drops']) expect(isPriceAlert(input), input).toBe(true);
+  for (const input of ['alerts', 'alert webhook', 'alert webhook add https://example.com', 'alert list']) expect(isPriceAlert(input), input).toBe(false);
+});
+
+it('offers free commands about the symbols in a question', () => {
+  expect(freeCommandsFor(['NVDA'])).toEqual(['s NVDA', 'news NVDA', 'brief']);
+  expect(freeCommandsFor(['NVDA', 'AMD'])[0]).toBe('cs NVDA AMD');
+  expect(freeCommandsFor([])).toContain('brief');
 });
 
 describe('watchlist phrases', () => {

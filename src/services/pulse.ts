@@ -18,8 +18,10 @@ import {
   type MarketMover,
 } from './market.js';
 import { getPulseConfig, type PulseConfig } from '../db/config.js';
+import { getHoldings } from '../db/portfolio.js';
 import { getWatchlist } from '../db/watchlist.js';
-import { describeVix, formatChange } from '../utils/format.js';
+import type { Quote } from '../types/index.js';
+import { describeVix, formatChange, formatMoney } from '../utils/format.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Pulse Alert Types
@@ -73,7 +75,7 @@ export interface MarketPulse {
 // Alert Detection
 // ═══════════════════════════════════════════════════════════════════════════
 
-function detectAlerts(overview: MarketOverview, config: PulseConfig): PulseAlert[] {
+function detectAlerts(overview: MarketOverview, ownQuotes: Quote[], config: PulseConfig): PulseAlert[] {
   const alerts: PulseAlert[] = [];
 
   // Check index movements
@@ -122,15 +124,14 @@ function detectAlerts(overview: MarketOverview, config: PulseConfig): PulseAlert
     }
   }
 
-  // Check big movers
-  const allMovers = [...overview.gainers, ...overview.losers];
-  for (const mover of allMovers) {
-    if (Math.abs(mover.changePercent) >= config.moverThreshold) {
+  // Check the user's own stocks. An outage brings back saved prices, and those are old news.
+  for (const { symbol, price, currency, changePercent, cachedAt } of ownQuotes) {
+    if (!cachedAt && Math.abs(changePercent) >= config.moverThreshold) {
       alerts.push({
-        severity: mover.changePercent > 0 ? 'positive' : 'warning',
+        severity: changePercent > 0 ? 'positive' : 'warning',
         category: 'mover',
-        title: `${mover.symbol} ${mover.changePercent > 0 ? '+' : ''}${mover.changePercent.toFixed(1)}%`,
-        detail: mover.name,
+        title: `${symbol} ${formatChange(changePercent)}`,
+        detail: `Trading at ${formatMoney(price, currency)}`,
       });
     }
   }
@@ -283,21 +284,10 @@ async function getOtherQuotes(): Promise<OtherQuotes> {
   };
 }
 
-async function getWatchlistSnapshot(): Promise<WatchlistItem[]> {
-  try {
-    const watchlist = getWatchlist();
-    if (watchlist.length === 0) return [];
-
-    const quotes = await getQuotes(watchlist);
-
-    return quotes.map((q) => ({
-      symbol: q.symbol,
-      price: q.price,
-      changePercent: q.changePercent,
-    }));
-  } catch {
-    return [];
-  }
+/** Quotes of every stock the user watches or owns, once each */
+async function getOwnQuotes(watchlist: string[]): Promise<Quote[]> {
+  const owned = getHoldings().map(holding => holding.symbol);
+  return getQuotes([...new Set([...watchlist, ...owned])]).catch(() => []);
 }
 
 async function getTopHeadline(): Promise<string | null> {
@@ -316,12 +306,13 @@ async function getTopHeadline(): Promise<string | null> {
 
 export async function getMarketPulse(): Promise<MarketPulse> {
   const config = getPulseConfig();
+  const watchlist = getWatchlist();
 
-  const [overview, topHeadline, otherQuotes, watchlistSnapshot] = await Promise.all([
+  const [overview, topHeadline, otherQuotes, ownQuotes] = await Promise.all([
     getMarketOverview(),
     getTopHeadline(),
     getOtherQuotes(),
-    getWatchlistSnapshot(),
+    getOwnQuotes(watchlist),
   ]);
 
   const topMovers = [...overview.gainers, ...overview.losers]
@@ -338,8 +329,8 @@ export async function getMarketPulse(): Promise<MarketPulse> {
     bottomSectors: overview.sectors.filter(sector => sector.changePercent < 0).slice(-3).reverse(),
     topMovers,
     topHeadline,
-    watchlistSnapshot,
-    alerts: detectAlerts(overview, config),
+    watchlistSnapshot: ownQuotes.filter(quote => watchlist.includes(quote.symbol)),
+    alerts: detectAlerts(overview, ownQuotes, config),
     aiTake: null,
     asOfDate: overview.asOfDate,
     config,

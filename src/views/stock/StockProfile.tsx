@@ -33,6 +33,8 @@ export interface StockProfileProps {
   logo?: AsciiLogoType | null;
 }
 
+const MIN_CHART_POINTS = 10;
+
 // Map timeframe to readable label
 const TIMEFRAME_LABELS: Record<string, string> = {
   '1d': '1 day',
@@ -228,7 +230,7 @@ export function StockProfile({ profile, quickTake, aiError, relatedStocks, timef
       )}
 
       {/* Price Chart Section */}
-      {profile.historicalData && profile.historicalData.length > 10 && (
+      {profile.historicalData.length > MIN_CHART_POINTS ? (
         <Section title={chartLabel}>
           <PanelRow>
             <ASCIIChart
@@ -237,6 +239,12 @@ export function StockProfile({ profile, quickTake, aiError, relatedStocks, timef
               height={8}
               currency={profile.currency}
             />
+          </PanelRow>
+        </Section>
+      ) : timeframe && (
+        <Section title={chartLabel}>
+          <PanelRow>
+            <Text color={palette.textTertiary}>Too few prices to draw this. Try 1m, 3m, 6m, 1y, 5y or max</Text>
           </PanelRow>
         </Section>
       )}

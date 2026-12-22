@@ -2,7 +2,7 @@
  * Works out what a typed line means, without doing anything yet
  */
 
-import { isSymbol, splitList, toSymbol } from '../cli/commands.js';
+import { isSymbol, parseFinancialsCommand, parseHistoryCommand, splitList, toSymbol } from '../cli/commands.js';
 import type { PulseConfig } from '../db/config.js';
 import { KNOWN_COMMANDS } from '../utils/fuzzy.js';
 
@@ -41,7 +41,7 @@ const TAKES_ONE_WORD = new Set([
 ]);
 
 const isPlainArgument = (word: string): boolean =>
-  isSymbol(word) || /^[\d.,/$%-]+$/.test(word) || ['quarterly', 'cashflow', 'balance'].includes(word.toLowerCase());
+  isSymbol(word) || /^[\d.,/$%-]+$/.test(word);
 
 /** Whether a line only happens to start with a command word, like "news about Tesla" */
 export function isSentence(input: string): boolean {
@@ -50,10 +50,24 @@ export function isSentence(input: string): boolean {
   const words = splitList(rest.join(' '));
 
   if (!KNOWN_COMMANDS.includes(command) || TAKES_FREE_TEXT.test(input.trim()) || words.length < 2) return false;
+  // "fin AAPL is" asks for the income statement
+  if (parseFinancialsCommand(input.trim()) || parseHistoryCommand(input.trim())) return false;
   if (input.trim().endsWith('?') || words.some(word => SENTENCE_WORDS.has(word))) return true;
   // Someone who types only capitals means symbols: "add AAPL GOOGLE" is a misspelled command
   if (words.every(word => word === word.toUpperCase())) return false;
   return TAKES_ONE_WORD.has(command) || !words.every(isPlainArgument);
+}
+
+/** "alert NVDA below 120" asks for something the app can't do */
+export function isPriceAlert(input: string): boolean {
+  return /^alerts?\s+(?!(?:webhooks?|list|help)\b)\S/i.test(input.trim());
+}
+
+/** Commands that need no AI and fit a question about these symbols */
+export function freeCommandsFor([symbol, ...others]: string[]): string[] {
+  if (!symbol) return ['brief', 'pulse', 'news', 's AAPL'];
+  const comparison = others.length > 0 ? [`cs ${[symbol, ...others].slice(0, 4).join(' ')}`] : [];
+  return [...comparison, `s ${symbol}`, `news ${symbol}`, 'brief'];
 }
 
 /** AI keys and sign-in tokens, which must never be shown, saved or sent */

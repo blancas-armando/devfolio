@@ -22,6 +22,11 @@ describe('text from the web', () => {
   });
 });
 
+it('does not guess whether a headline is good or bad', () => {
+  const article: NewsArticle = { title: 'Visa Advances While Market Declines', publisher: 'Zacks', link: '', publishedAt: new Date(), symbols: ['V'] };
+  expect(renderAt(80, <NewsFeed articles={[article]} />).lastFrame()).toMatch(/│ \[1\] {2}Visa Advances/);
+});
+
 describe('FilingsListView', () => {
   const filing: SECFiling = { accessionNumber: '1', filingDate: '2026-10-29', reportDate: '', form: '8-K', description: '8-K', primaryDocument: '', fileUrl: '', size: 123456 };
 

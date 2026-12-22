@@ -30,6 +30,11 @@ const tsmc: CompanyProfile = {
 const lineWith = (frame: string, label: string): string => frame.split('\n').find(line => line.includes(label)) ?? '';
 
 describe('StockProfile', () => {
+  it('says which charts work when there are too few prices for one', () => {
+    const { lastFrame } = renderAt(80, <StockProfile profile={{ ...profile, historicalData: [] }} timeframe="1d" />);
+    expect(lastFrame()).toContain('Try 1m, 3m, 6m, 1y, 5y or max');
+  });
+
   it('has the price in the first and last rows', () => {
     const lines = renderAt(80, <StockProfile profile={profile} />).lastFrame().trim().split('\n');
     expect(lines[0]).toContain('AAPL  $180.50  ▲ +1.29%');
