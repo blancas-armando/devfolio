@@ -164,11 +164,13 @@ function isFamiliarSymbol(symbol: string): boolean {
 
 interface AppProps {
   version: string;
+  /** A newer version to install, if there is one */
+  newVersion?: string | null;
   /** Open the setup wizard */
   onSetup: () => void;
 }
 
-function AppInner({ version, onSetup }: AppProps): React.ReactElement {
+function AppInner({ version, newVersion, onSetup }: AppProps): React.ReactElement {
   const { state, dispatch } = useAppState();
   const { exit } = useApp();
   const { write } = useStdout();
@@ -279,7 +281,7 @@ function AppInner({ version, onSetup }: AppProps): React.ReactElement {
   return (
     <InkBox flexDirection="column" width="100%">
       {state.ui.showWelcome && state.output.blocks.length === 0 && (
-        <WelcomeScreen version={version} hasAI={isAIAvailable()} />
+        <WelcomeScreen version={version} newVersion={newVersion} hasAI={isAIAvailable()} />
       )}
       <OutputStream blocks={state.output.blocks} streamingContent={state.output.streamingContent} isStreaming={state.output.isStreaming} />
       {state.ui.liveSymbols && <LiveModeView symbols={state.ui.liveSymbols} onExit={clearScreen} />}
@@ -324,8 +326,8 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
   }
 
   // Utility commands
-  if (cmd === 'help' || cmd === '?') {
-    dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<HelpScreen />) });
+  if (['help', '?', 'tutorial'].includes(cmd)) {
+    show(createComponentBlock(<HelpScreen showAll={parts[1] === 'all'} />));
     return;
   }
 
@@ -1342,35 +1344,6 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
     dispatch({
       type: 'APPEND_OUTPUT',
       block: createComponentBlock(<StatsView />),
-    });
-    return;
-  }
-
-  // Tutorial command
-  if (cmd === 'tutorial') {
-    dispatch({
-      type: 'APPEND_OUTPUT',
-      block: createTextBlock(
-        'Getting started\n\n' +
-        '  1. Watchlist (w)        - Track your favorite stocks: add AAPL MSFT\n' +
-        '  2. Portfolio (p)        - Add shares you own, no AI needed: add 10 AAPL at 150\n' +
-        '  3. Stock Profile (s)    - Get detailed stock info: s AAPL\n' +
-        '  4. Options (options)    - View options chains: options AAPL\n' +
-        '  5. Crypto (crypto)      - Top 50 cryptocurrencies\n' +
-        '  6. AI Chat              - Just type naturally!\n' +
-        '  7. Alerts (alerts)      - Send alerts to a webhook\n\n' +
-        'More commands:\n' +
-        '  b, brief          AI market analysis\n' +
-        '  r AAPL            Research report\n' +
-        '  cs AAPL MSFT      Compare 2 to 4 stocks\n' +
-        '  compare VTI VOO   Compare 2 or 3 ETFs\n' +
-        '  fin AAPL          Financial statements\n' +
-        '  live              Prices that refresh on their own\n' +
-        '  pulse set vix 25  Change a limit: vix, drop, rise, mover\n' +
-        '  help              See all commands\n\n' +
-        'Try: s AAPL to see a stock profile!',
-        'info'
-      ),
     });
     return;
   }

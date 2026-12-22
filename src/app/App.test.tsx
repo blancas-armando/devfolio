@@ -140,6 +140,15 @@ describe('what a line means', () => {
   });
 });
 
+it('shows help that fits a small window, and every command on request', async () => {
+  expect(await run('tutorial')).toContain('Everyday commands');
+  const help = await run('help');
+  expect(help).toContain('add 10 AAPL at 150');
+  expect(help).toContain('help all');
+  expect(help).not.toContain('recall search');
+  expect(await run('help all')).toContain('recall search');
+});
+
 it('never calls an SEC outage a company without filings', async () => {
   vi.mocked(getRecentFilings).mockRejectedValue(new Error(SEC_OUTAGE));
   expect(await run('filings AAPL')).toContain("SEC filings aren't available right now");

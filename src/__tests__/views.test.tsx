@@ -243,9 +243,11 @@ describe('View Components', () => {
       expect(lastFrame()).toBeTruthy();
     });
 
-    it('displays command categories', () => {
+    it('fits a window of 24 rows, with the input below it', () => {
+      const INPUT_ROWS = 6;
       const { lastFrame } = render(<HelpScreen />);
       expect(lastFrame()).toContain('brief');
+      expect(lastFrame()!.split('\n').length + INPUT_ROWS).toBeLessThan(24);
     });
   });
 
@@ -257,7 +259,7 @@ describe('View Components', () => {
 
     it('displays the tagline', () => {
       const { lastFrame } = render(<WelcomeScreen />);
-      expect(lastFrame()).toContain('AI-Powered');
+      expect(lastFrame()).toContain('Stock research in your terminal');
     });
 
     it('points to setup when no AI is connected', () => {
