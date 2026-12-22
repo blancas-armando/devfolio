@@ -106,6 +106,7 @@ src/
 | `etf <SYM>` | ETF profile with holdings |
 | `compare <S1> <S2>` | Compare ETFs |
 | `cs <S1> <S2>...` | Compare stocks |
+| `comps <SYM> [PEERS]` | Comps table: the company next to its peers |
 | `filings <SYM>` | List SEC filings (10-K, 10-Q, 8-K) |
 | `filing <N>` | Read SEC filing |
 | `news [SYM]` | Market or stock news with sentiment |

@@ -289,6 +289,7 @@ const results = await ragSearch({
 | `fin <SYM> [q]` | Financial statements, yearly or quarterly |
 | `hist <SYM> [q]` | Returns, trends and margins over time |
 | `cs <S1> <S2>...` | Compare up to four stocks |
+| `comps <SYM> [PEERS]` | Size, returns and valuation next to similar companies, or the ones you name |
 | `why <SYM>` | Explain price movement |
 | `group save <name>` | Save the comparison you just made |
 | `groups`, `group load <name>` | List saved comparisons, open one |

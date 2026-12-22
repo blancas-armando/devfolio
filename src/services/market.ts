@@ -36,6 +36,8 @@ export interface CompanyProfile {
   description: string;
   sector: string;
   industry: string;
+  /** Yahoo's name for the industry in addresses, such as beverages-non-alcoholic */
+  industryKey: string | null;
   website: string;
   employees: number | null;
 
@@ -65,6 +67,7 @@ export interface CompanyProfile {
   grossMargin: number | null;
   operatingMargin: number | null;
   profitMargin: number | null;
+  returnOnEquity: number | null;
   ebitda: number | null;
   netIncome: number | null;
   eps: number | null;
@@ -339,6 +342,7 @@ export async function getCompanyProfile(
       description: profile?.longBusinessSummary ?? '',
       sector: profile?.sector ?? 'N/A',
       industry: profile?.industry ?? 'N/A',
+      industryKey: profile?.industryKey ?? null,
       website: profile?.website ?? '',
       employees: profile?.fullTimeEmployees ?? null,
 
@@ -367,6 +371,7 @@ export async function getCompanyProfile(
       grossMargin: financial?.grossMargins ? financial.grossMargins * 100 : null, // Yahoo sends 0 for banks, which have none
       operatingMargin: financial?.operatingMargins != null ? financial.operatingMargins * 100 : null,
       profitMargin: financial?.profitMargins ? financial.profitMargins * 100 : null, // 0 also means missing, as for KULR
+      returnOnEquity: financial?.returnOnEquity != null ? financial.returnOnEquity * 100 : null,
       ebitda: financial?.ebitda ?? null,
       netIncome: stats?.netIncomeToCommon ?? null,
       eps: stats?.trailingEps ?? null,
