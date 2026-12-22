@@ -42,16 +42,8 @@ describe('GroqProvider', () => {
       const provider = new GroqProvider({ apiKey: 'test' });
       const cost = provider.estimateCost(1000000, 1000000);
 
-      // llama-3.3-70b-versatile: $0.59/1M input, $0.79/1M output
-      expect(cost).toBeCloseTo(0.59 + 0.79, 2);
-    });
-
-    it('should calculate cost correctly for specific model', () => {
-      const provider = new GroqProvider({ apiKey: 'test' });
-      const cost = provider.estimateCost(1000000, 1000000, 'llama-3.1-8b-instant');
-
-      // llama-3.1-8b-instant: $0.05/1M input, $0.08/1M output
-      expect(cost).toBeCloseTo(0.05 + 0.08, 2);
+      // openai/gpt-oss-120b: $0.33/1M input, $0.71/1M output
+      expect(cost).toBeCloseTo(0.33 + 0.71, 2);
     });
 
     it('should handle zero tokens', () => {

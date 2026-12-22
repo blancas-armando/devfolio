@@ -73,7 +73,7 @@ const sections: CommandSection[] = [
       { cmd: 'recall', desc: 'View conversation history' },
       { cmd: 'recall search <q>', desc: 'Search past messages' },
       { cmd: 'export <target>', desc: 'Export data (watchlist, portfolio...)' },
-      { cmd: 'setup', desc: 'Show API key configuration help' },
+      { cmd: 'setup', desc: 'Add or change your AI key' },
       { cmd: 'alert webhook <cmd>', desc: 'Manage alert webhooks' },
       { cmd: 'history [N]', desc: 'Show command history' },
       { cmd: 'tutorial', desc: 'Interactive tutorial' },

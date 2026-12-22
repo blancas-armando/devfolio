@@ -6,6 +6,7 @@
 
 import { homedir } from 'os';
 import { join } from 'path';
+import type { ProviderInfo } from './providers.js';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from 'fs';
 
 const ENV_DIR = join(homedir(), '.devfolio');
@@ -78,12 +79,12 @@ function writeEnv(env: Record<string, string>): void {
 }
 
 /**
- * Set an API key in the .env file
+ * Save a provider's key, make it the preferred provider, and apply both now
  */
-export function setEnvKey(key: string, value: string): void {
-  const env = readEnv();
-  env[key] = value;
-  writeEnv(env);
+export function saveProvider(provider: ProviderInfo, key: string): void {
+  const settings = { [provider.envKey]: key, DEVFOLIO_PROVIDER: provider.id };
+  writeEnv({ ...readEnv(), ...settings });
+  Object.assign(process.env, settings);
 }
 
 /**

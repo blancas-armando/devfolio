@@ -5,6 +5,7 @@
 
 import YahooFinance from 'yahoo-finance2';
 import { complete } from '../ai/client.js';
+import { AIProviderError } from '../ai/errors.js';
 import { extractJson } from '../ai/json.js';
 import { buildEarningsPrompt } from '../ai/promptLibrary.js';
 import {
@@ -426,13 +427,14 @@ ${keySections.length > 0 ? `FILING EXCERPTS:\n${keySections.map(s => `${s.title}
       kpis: result.data.kpis,
       guidance: result.data.guidance,
     };
-  } catch {
+  } catch (error) {
+    // Say why once; the report leaves out sections with no text
     return {
-      earningsSummary: 'Unable to generate analysis',
-      performanceTrend: 'Data analysis unavailable',
-      guidanceAnalysis: 'Forward estimates analysis unavailable',
+      earningsSummary: error instanceof AIProviderError ? error.message : 'Unable to generate analysis',
+      performanceTrend: '',
+      guidanceAnalysis: '',
       keyTakeaways: [],
-      outlook: 'Outlook analysis unavailable',
+      outlook: '',
       kpis: [],
       guidance: [],
     };

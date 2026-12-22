@@ -1,6 +1,6 @@
 /**
  * OpenAI Provider Implementation
- * Supports GPT-4o and GPT-4o-mini models
+ * Uses the Chat Completions API
  */
 
 import OpenAI from 'openai';
@@ -12,18 +12,16 @@ import type {
   AIToolCall,
   AIProviderConfig,
 } from './types.js';
+import { toChatCompletionMessages } from './messages.js';
 
 // Cost per 1M tokens (USD)
 const OPENAI_PRICING: Record<string, { input: number; output: number }> = {
-  'gpt-4o': { input: 2.50, output: 10.00 },
-  'gpt-4o-mini': { input: 0.15, output: 0.60 },
-  'gpt-4-turbo': { input: 10.00, output: 30.00 },
-  'gpt-3.5-turbo': { input: 0.50, output: 1.50 },
+  'gpt-6-luna': { input: 0.10, output: 0.50 },
 };
 
 export class OpenAIProvider implements AIProvider {
   readonly name = 'openai';
-  readonly defaultModel = 'gpt-4o-mini';
+  readonly defaultModel = 'gpt-6-luna';
   readonly supportsTools = true;
   readonly supportsStreaming = true;
 
@@ -52,24 +50,14 @@ export class OpenAIProvider implements AIProvider {
     const client = this.getClient();
     const model = request.model ?? this.defaultModel;
 
-    const messages: OpenAI.Chat.ChatCompletionMessageParam[] = request.messages.map((m) => {
-      if (m.role === 'tool') {
-        return {
-          role: 'tool' as const,
-          tool_call_id: m.toolCallId ?? '',
-          content: m.content,
-        };
-      }
-      return {
-        role: m.role as 'system' | 'user' | 'assistant',
-        content: m.content,
-      };
-    });
+    const messages = toChatCompletionMessages(request.messages);
 
     const response = await client.chat.completions.create({
       model,
       messages,
-      max_tokens: request.maxTokens ?? 1024,
+      max_completion_tokens: request.maxTokens ?? 1024,
+      // Chat Completions only allows tools and temperature with reasoning off
+      reasoning_effort: 'none',
       temperature: request.temperature ?? 0.3,
       tools: request.tools?.map((t) => ({
         type: 'function' as const,
@@ -110,24 +98,14 @@ export class OpenAIProvider implements AIProvider {
     const client = this.getClient();
     const model = request.model ?? this.defaultModel;
 
-    const messages: OpenAI.Chat.ChatCompletionMessageParam[] = request.messages.map((m) => {
-      if (m.role === 'tool') {
-        return {
-          role: 'tool' as const,
-          tool_call_id: m.toolCallId ?? '',
-          content: m.content,
-        };
-      }
-      return {
-        role: m.role as 'system' | 'user' | 'assistant',
-        content: m.content,
-      };
-    });
+    const messages = toChatCompletionMessages(request.messages);
 
     const stream = await client.chat.completions.create({
       model,
       messages,
-      max_tokens: request.maxTokens ?? 1024,
+      max_completion_tokens: request.maxTokens ?? 1024,
+      // Chat Completions only allows tools and temperature with reasoning off
+      reasoning_effort: 'none',
       temperature: request.temperature ?? 0.3,
       stream: true,
     });

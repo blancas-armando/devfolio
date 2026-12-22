@@ -42,24 +42,27 @@ function loadCredentials(): ProviderCredentials {
 }
 
 /**
+ * Providers in the order to try them, starting with the one picked in setup
+ */
+function getProviderOrder(): ProviderName[] {
+  const chosen = VALID_PROVIDERS.find((name) => name === process.env.DEVFOLIO_PROVIDER);
+  return chosen ? [chosen, ...VALID_PROVIDERS.filter((name) => name !== chosen)] : VALID_PROVIDERS;
+}
+
+/**
  * Default AI configuration
- * Uses Groq by default (free tier available)
+ * Features don't pin a provider, so any configured key works for all of them
  */
 export function getDefaultAIConfig(): AIConfig {
-  const defaultGroqModel: ModelConfig = {
-    provider: 'groq',
-    model: 'llama-3.3-70b-versatile',
-  };
-
   return {
     features: {
-      research: { ...defaultGroqModel, maxTokens: 2000, temperature: 0.3 },
-      quick: { ...defaultGroqModel, maxTokens: 400, temperature: 0.3 },
-      chat: { ...defaultGroqModel, maxTokens: 1024, temperature: 0.7 },
-      summary: { ...defaultGroqModel, maxTokens: 512, temperature: 0.3 },
-      filing: { ...defaultGroqModel, maxTokens: 1500, temperature: 0.3 },
+      research: { maxTokens: 2000, temperature: 0.3 },
+      quick: { maxTokens: 400, temperature: 0.3 },
+      chat: { maxTokens: 1024, temperature: 0.7 },
+      summary: { maxTokens: 512, temperature: 0.3 },
+      filing: { maxTokens: 1500, temperature: 0.3 },
     },
-    fallbackChain: ['groq', 'openai', 'anthropic', 'ollama'],
+    fallbackChain: getProviderOrder(),
     credentials: loadCredentials(),
     defaultTemperature: 0.3,
     defaultMaxTokens: 1024,
@@ -248,8 +251,8 @@ export function getConfigSummary(): string {
 
   for (const [feature, modelConfig] of Object.entries(config.features)) {
     lines.push(`  ${feature}:`);
-    lines.push(`    provider: ${modelConfig.provider}`);
-    lines.push(`    model: ${modelConfig.model}`);
+    lines.push(`    provider: ${modelConfig.provider ?? 'auto'}`);
+    lines.push(`    model: ${modelConfig.model ?? 'provider default'}`);
     if (modelConfig.temperature !== undefined) {
       lines.push(`    temperature: ${modelConfig.temperature}`);
     }

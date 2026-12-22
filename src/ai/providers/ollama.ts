@@ -42,16 +42,14 @@ export class OllamaProvider implements AIProvider {
   readonly supportsTools = false; // Ollama tool support is limited
   readonly supportsStreaming = true;
 
-  private baseUrl: string;
+  private baseUrl: string | undefined;
 
   constructor(config?: AIProviderConfig) {
-    this.baseUrl = config?.baseUrl ?? process.env.OLLAMA_URL ?? 'http://localhost:11434';
+    this.baseUrl = config?.baseUrl ?? process.env.OLLAMA_URL;
   }
 
   isAvailable(): boolean {
-    // Ollama is always "available" - we try to connect
-    // Actual availability depends on whether server is running
-    return true;
+    return !!this.baseUrl;
   }
 
   async complete(request: AICompletionRequest): Promise<AICompletionResponse> {

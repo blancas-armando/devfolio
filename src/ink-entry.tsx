@@ -13,25 +13,16 @@ import { existsSync } from 'fs';
 import { closeDb } from './db/index.js';
 import { App } from './app/App.js';
 import { SetupWizard } from './setup/SetupWizard.js';
+import { resetAIClient } from './ai/client.js';
 
-// Load environment variables from system and user config
 function loadEnv(): void {
-  // Load from ~/.devfolio/.env first (user config)
+  // Keys saved by setup win, so setup always works even with an old key in the shell
   const userEnvPath = join(homedir(), '.devfolio', '.env');
   if (existsSync(userEnvPath)) {
-    config({ path: userEnvPath });
+    config({ path: userEnvPath, override: true });
   }
-  // Then load from current directory .env (overrides)
+  // A .env in the current directory only fills in what's still missing
   config();
-}
-
-// Check if any AI provider is configured
-function hasAnyApiKey(): boolean {
-  return !!(
-    process.env.GROQ_API_KEY ||
-    process.env.OPENAI_API_KEY ||
-    process.env.ANTHROPIC_API_KEY
-  );
 }
 
 // Load initial environment
@@ -55,31 +46,21 @@ process.on('SIGINT', () => {
 });
 
 /**
- * Entry component that handles setup flow
+ * Switches between the app and the setup wizard it opens
  */
 function EntryPoint(): React.ReactElement {
-  const [showWizard, setShowWizard] = useState(!hasAnyApiKey());
-  const [key, setKey] = useState(0);
+  const [showWizard, setShowWizard] = useState(false);
 
   const handleComplete = useCallback(() => {
-    // Reload environment after setup
-    loadEnv();
-    // Force re-render by changing key
-    setKey(k => k + 1);
-    setShowWizard(false);
-  }, []);
-
-  const handleSkip = useCallback(() => {
-    console.log('\nNo API key configured. Some features will be unavailable.');
-    console.log('Run "setup" command later to configure an AI provider.\n');
+    resetAIClient();
     setShowWizard(false);
   }, []);
 
   if (showWizard) {
-    return <SetupWizard onComplete={handleComplete} onSkip={handleSkip} />;
+    return <SetupWizard onComplete={handleComplete} onCancel={() => setShowWizard(false)} />;
   }
 
-  return <App key={key} />;
+  return <App onSetup={() => setShowWizard(true)} />;
 }
 
 // Render the Ink app

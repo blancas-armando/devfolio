@@ -6,7 +6,10 @@
 export interface AIMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
+  /** On tool messages: the call this result answers */
   toolCallId?: string;
+  /** On assistant messages: the calls the model made */
+  toolCalls?: AIToolCall[];
 }
 
 export interface AITool {
@@ -88,9 +91,18 @@ export interface AIProvider {
 
 export type ProviderName = 'groq' | 'openai' | 'anthropic' | 'ollama';
 
+export const PROVIDER_LABELS: Record<ProviderName, string> = {
+  groq: 'Groq',
+  openai: 'OpenAI',
+  anthropic: 'Anthropic',
+  ollama: 'Ollama',
+};
+
 export interface ModelConfig {
-  provider: ProviderName;
-  model: string;
+  /** Leave unset to use whichever provider the user has configured */
+  provider?: ProviderName;
+  /** Only sent to `provider`; every other provider uses its own default */
+  model?: string;
   maxTokens?: number;
   temperature?: number;
 }

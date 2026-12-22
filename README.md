@@ -101,18 +101,27 @@ npm install -g devfolio-cli
 
 ### Setup
 
-All market data is **free**. AI features use BYOK (Bring Your Own Key).
+DevFolio works straight away: quotes, charts, news, SEC filings and crypto need no key. AI features use your own key from any one of these providers:
+
+| Provider | Get a key | Environment variable |
+|----------|-----------|----------------------|
+| **Groq** (free tier, recommended) | [console.groq.com/keys](https://console.groq.com/keys) | `GROQ_API_KEY` |
+| **OpenAI** | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) | `OPENAI_API_KEY` |
+| **Anthropic** | [console.anthropic.com](https://console.anthropic.com) | `ANTHROPIC_API_KEY` |
+| **Ollama** (local, no key) | [ollama.ai](https://ollama.ai), then `ollama pull llama3.2` | `OLLAMA_URL` |
+
+Type `setup` in DevFolio to pick a provider and enter your key. It tests the key with a small request and saves it to `~/.devfolio/.env`. The model in use is shown under the prompt.
+
+Prefer environment variables? Export the key before you start DevFolio:
 
 ```bash
-# Recommended: Groq (free tier, fastest)
-export GROQ_API_KEY=your_key_here
-
-# Or use other providers
-export OPENAI_API_KEY=sk-...
-export ANTHROPIC_API_KEY=sk-ant-...
+export OPENAI_API_KEY=your_key_here
+devfolio
 ```
 
-Get a free Groq key at [console.groq.com](https://console.groq.com).
+A key saved by `setup` takes priority over an exported one.
+
+API credit is separate from a ChatGPT subscription. If DevFolio says your account has no credit, add some in the provider's billing settings.
 
 ---
 
@@ -120,7 +129,7 @@ Get a free Groq key at [console.groq.com](https://console.groq.com).
 
 ```bash
 # Start DevFolio
-devfolio-cli
+devfolio
 
 # Get AI market analysis
 > brief

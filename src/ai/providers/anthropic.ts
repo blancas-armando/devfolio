@@ -1,10 +1,11 @@
 /**
  * Anthropic Provider Implementation
- * Supports Claude 3.5 Sonnet and Haiku models
+ * Uses the Messages API
  */
 
 import Anthropic from '@anthropic-ai/sdk';
 import type {
+  AIMessage,
   AIProvider,
   AICompletionRequest,
   AICompletionResponse,
@@ -15,16 +16,53 @@ import type {
 
 // Cost per 1M tokens (USD)
 const ANTHROPIC_PRICING: Record<string, { input: number; output: number }> = {
-  'claude-3-5-sonnet-20241022': { input: 3.00, output: 15.00 },
-  'claude-3-5-haiku-20241022': { input: 0.80, output: 4.00 },
-  'claude-3-opus-20240229': { input: 15.00, output: 75.00 },
-  'claude-3-sonnet-20240229': { input: 3.00, output: 15.00 },
-  'claude-3-haiku-20240307': { input: 0.25, output: 1.25 },
+  'claude-sonnet-5-6': { input: 2.00, output: 10.00 },
 };
+
+// The model thinks before it answers, so leave room for that on top of the answer
+const THINKING_TOKENS = 2048;
+
+// @anthropic-ai/sdk 0.71 sends this but only types it on the beta endpoint
+const LOW_EFFORT: object = { output_config: { effort: 'low' } };
+
+function toAnthropicMessages(messages: AIMessage[]): {
+  system: string | undefined;
+  messages: Anthropic.MessageParam[];
+} {
+  return {
+    system: messages.find((m) => m.role === 'system')?.content,
+    messages: messages.filter((m) => m.role !== 'system').map(toAnthropicMessage),
+  };
+}
+
+function toAnthropicMessage(m: AIMessage): Anthropic.MessageParam {
+  if (m.role === 'tool') {
+    return {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: m.toolCallId ?? '', content: m.content }],
+    };
+  }
+  if (m.role === 'assistant' && m.toolCalls?.length) {
+    const text: Anthropic.TextBlockParam[] = m.content ? [{ type: 'text', text: m.content }] : [];
+    return {
+      role: 'assistant',
+      content: [
+        ...text,
+        ...m.toolCalls.map((tc) => ({
+          type: 'tool_use' as const,
+          id: tc.id,
+          name: tc.name,
+          input: tc.arguments,
+        })),
+      ],
+    };
+  }
+  return { role: m.role as 'user' | 'assistant', content: m.content };
+}
 
 export class AnthropicProvider implements AIProvider {
   readonly name = 'anthropic';
-  readonly defaultModel = 'claude-3-5-sonnet-20241022';
+  readonly defaultModel = 'claude-sonnet-5-6';
   readonly supportsTools = true;
   readonly supportsStreaming = true;
 
@@ -53,32 +91,7 @@ export class AnthropicProvider implements AIProvider {
     const client = this.getClient();
     const model = request.model ?? this.defaultModel;
 
-    // Extract system message and convert others
-    let systemPrompt = '';
-    const messages: Anthropic.MessageParam[] = [];
-
-    for (const m of request.messages) {
-      if (m.role === 'system') {
-        systemPrompt = m.content;
-      } else if (m.role === 'tool') {
-        // Anthropic uses tool_result content blocks
-        messages.push({
-          role: 'user',
-          content: [
-            {
-              type: 'tool_result',
-              tool_use_id: m.toolCallId ?? '',
-              content: m.content,
-            },
-          ],
-        });
-      } else {
-        messages.push({
-          role: m.role as 'user' | 'assistant',
-          content: m.content,
-        });
-      }
-    }
+    const { system, messages } = toAnthropicMessages(request.messages);
 
     const tools: Anthropic.Tool[] | undefined = request.tools?.map((t) => ({
       name: t.function.name,
@@ -88,10 +101,12 @@ export class AnthropicProvider implements AIProvider {
 
     const response = await client.messages.create({
       model,
-      max_tokens: request.maxTokens ?? 1024,
-      system: systemPrompt || undefined,
+      max_tokens: (request.maxTokens ?? 1024) + THINKING_TOKENS,
+      ...LOW_EFFORT,
+      system,
       messages,
       tools,
+      tool_choice: tools && request.toolChoice === 'none' ? { type: 'none' } : undefined,
     });
 
     // Extract content and tool calls
@@ -127,25 +142,13 @@ export class AnthropicProvider implements AIProvider {
     const client = this.getClient();
     const model = request.model ?? this.defaultModel;
 
-    // Extract system message and convert others
-    let systemPrompt = '';
-    const messages: Anthropic.MessageParam[] = [];
-
-    for (const m of request.messages) {
-      if (m.role === 'system') {
-        systemPrompt = m.content;
-      } else if (m.role !== 'tool') {
-        messages.push({
-          role: m.role as 'user' | 'assistant',
-          content: m.content,
-        });
-      }
-    }
+    const { system, messages } = toAnthropicMessages(request.messages);
 
     const stream = client.messages.stream({
       model,
-      max_tokens: request.maxTokens ?? 1024,
-      system: systemPrompt || undefined,
+      max_tokens: (request.maxTokens ?? 1024) + THINKING_TOKENS,
+      ...LOW_EFFORT,
+      system,
       messages,
     });
 
