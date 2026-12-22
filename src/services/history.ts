@@ -5,7 +5,7 @@
 
 import { getCached, nullIfUnknownSymbol, setCache } from './market/client.js';
 import { getQuoteSummary } from './market/quoteSummary.js';
-import { getFreeCashFlow, getNumber, getStatements, type StatementRow } from './market/statements.js';
+import { getFreeCashFlow, getNumber, getOperatingIncome, getRevenue, getStatements, isRevenueHidden, type StatementRow } from './market/statements.js';
 import { getCompanyProfile, getDailyCloses } from './market.js';
 import { CACHE_TTL } from '../constants/index.js';
 
@@ -59,6 +59,7 @@ export interface HistoricalAnalysis {
   // Revenue history (5 years annual, 8 quarters)
   revenueHistory: HistoricalMetric[];
   revenueGrowthRate: number | null;
+  isRevenueHidden: boolean;
 
   // EPS history (5 years)
   epsHistory: HistoricalMetric[];
@@ -70,6 +71,8 @@ export interface HistoricalAnalysis {
   // Margin history
   grossMarginHistory: HistoricalMetric[];
   operatingMarginHistory: HistoricalMetric[];
+  /** Some operating margins leave out special charges, as the reported figure is missing */
+  isOperatingMarginAdjusted: boolean;
   netMarginHistory: HistoricalMetric[];
 
   // Valuation ranges
@@ -97,7 +100,8 @@ export interface HistoricalAnalysis {
     tenYear: number | null;
   };
 
-  asOfDate: Date;
+  /** When the price is from */
+  asOfDate: Date | null;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -163,14 +167,14 @@ export async function getHistoricalAnalysis(
     const toMetrics = (getValue: (row: StatementRow) => number | null): HistoricalMetric[] =>
       history.rows.map(row => ({ ...toPeriod(row, history.period), value: getValue(row) }));
 
-    const toMargin = (field: string): HistoricalMetric[] =>
+    const toMargin = (getAmount: (row: StatementRow) => number | null): HistoricalMetric[] =>
       toMetrics(row => {
-        const revenue = getNumber(row, 'totalRevenue', 'operatingRevenue');
-        const amount = getNumber(row, field);
+        const revenue = getRevenue(row);
+        const amount = getAmount(row);
         return revenue && amount !== null ? (amount / revenue) * 100 : null;
       });
 
-    const revenueHistory = toMetrics(row => getNumber(row, 'totalRevenue', 'operatingRevenue'));
+    const revenueHistory = toMetrics(getRevenue);
     const epsHistory = toMetrics(row => getNumber(row, 'dilutedEPS', 'basicEPS'));
 
     const byPrice = [...closes].sort((a, b) => a.close - b.close);
@@ -194,15 +198,17 @@ export async function getHistoricalAnalysis(
 
       revenueHistory,
       revenueGrowthRate: getGrowthRate(revenueHistory),
+      isRevenueHidden: isRevenueHidden(history.rows),
 
       epsHistory,
       epsGrowthRate: getGrowthRate(epsHistory),
 
       fcfHistory: toMetrics(getFreeCashFlow),
 
-      grossMarginHistory: toMargin('grossProfit'),
-      operatingMarginHistory: toMargin('operatingIncome'),
-      netMarginHistory: toMargin('netIncome'),
+      grossMarginHistory: toMargin(row => getNumber(row, 'grossProfit')),
+      operatingMarginHistory: toMargin(row => getOperatingIncome(row).amount),
+      isOperatingMarginAdjusted: history.rows.some(row => getOperatingIncome(row).isAdjusted),
+      netMarginHistory: toMargin(row => getNumber(row, 'netIncome')),
 
       peRatio: currentOnly(profile.peRatio),
       psRatio: currentOnly(profile.priceToSales),
@@ -233,7 +239,7 @@ export async function getHistoricalAnalysis(
         tenYear: profile.tenYearReturn,
       },
 
-      asOfDate: new Date(),
+      asOfDate: profile.asOfDate,
     };
 
     setCache(cacheKey, analysis, CACHE_TTL.quote * 4);

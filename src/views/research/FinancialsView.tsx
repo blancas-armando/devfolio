@@ -11,6 +11,7 @@ import type { FinancialStatements, IncomeStatementRow, BalanceSheetRow, CashFlow
 import { Panel, PanelRow, Section } from '../../components/core/Panel/index.js';
 import { palette } from '../../design/tokens.js';
 import { borders } from '../../design/borders.js';
+import { ADJUSTED_NOTE, HIDDEN_REVENUE_NOTE } from '../../constants/index.js';
 import { formatLargeMoney, formatMoney } from '../../utils/format.js';
 
 export interface FinancialsViewProps {
@@ -78,9 +79,11 @@ function EmptyRow(): React.ReactElement {
 }
 
 // Income Statement Section
-function IncomeStatementSection({ data, isQuarterly, currency }: { data: IncomeStatementRow[]; isQuarterly: boolean; currency: string }): React.ReactElement {
+function IncomeStatementSection({ data, isQuarterly, currency, isRevenueHidden }: { data: IncomeStatementRow[]; isQuarterly: boolean; currency: string; isRevenueHidden: boolean }): React.ReactElement {
   const years = data.slice(0, 4).map(d => formatPeriod(d.endDate, isQuarterly));
   const amount = (value: number | null): string | null => value === null ? null : formatLargeMoney(value, currency);
+  const marked = (value: number | null, isAdjusted: boolean): string | null => isAdjusted ? `${amount(value)}*` : amount(value);
+  const hasAdjusted = data.slice(0, 4).some(d => d.isOperatingIncomeAdjusted || d.isEbitdaAdjusted);
 
   return (
     <Section title="Income Statement">
@@ -89,15 +92,17 @@ function IncomeStatementSection({ data, isQuarterly, currency }: { data: IncomeS
       <FinRow label="Cost of Revenue" values={data.slice(0, 4).map(d => amount(d.costOfRevenue))} />
       <FinRow label="Gross Profit" values={data.slice(0, 4).map(d => amount(d.grossProfit))} highlight />
       <FinRow label="Operating Expenses" values={data.slice(0, 4).map(d => amount(d.operatingExpenses))} />
-      <FinRow label="Operating Income" values={data.slice(0, 4).map(d => amount(d.operatingIncome))} highlight />
+      <FinRow label="Operating Income" values={data.slice(0, 4).map(d => marked(d.operatingIncome, d.isOperatingIncomeAdjusted))} highlight />
       <FinRow label="Interest Expense" values={data.slice(0, 4).map(d => amount(d.interestExpense))} />
       <FinRow label="Pre-Tax Income" values={data.slice(0, 4).map(d => amount(d.incomeBeforeTax))} />
       <FinRow label="Tax Expense" values={data.slice(0, 4).map(d => amount(d.incomeTaxExpense))} />
       <FinRow label="Net Income" values={data.slice(0, 4).map(d => amount(d.netIncome))} highlight />
       <EmptyRow />
-      <FinRow label="EBITDA" values={data.slice(0, 4).map(d => amount(d.ebitda))} highlight />
+      <FinRow label="EBITDA" values={data.slice(0, 4).map(d => marked(d.ebitda, d.isEbitdaAdjusted))} highlight />
       <FinRow label="Basic EPS" values={data.slice(0, 4).map(d => d.basicEPS === null ? null : formatMoney(d.basicEPS, currency))} />
       <FinRow label="Diluted EPS" values={data.slice(0, 4).map(d => d.dilutedEPS === null ? null : formatMoney(d.dilutedEPS, currency))} />
+      {hasAdjusted && <PanelRow><Text color={palette.textTertiary}>{ADJUSTED_NOTE}</Text></PanelRow>}
+      {isRevenueHidden && <PanelRow><Text color={palette.textTertiary}>{HIDDEN_REVENUE_NOTE}</Text></PanelRow>}
     </Section>
   );
 }
@@ -193,7 +198,12 @@ export function FinancialsView({ statements, statementType = 'all' }: Financials
 
       {/* Income Statement */}
       {showIncome && statements.incomeStatements.length > 0 && (
-        <IncomeStatementSection data={statements.incomeStatements} isQuarterly={isQuarterly} currency={statements.currency} />
+        <IncomeStatementSection
+          data={statements.incomeStatements}
+          isQuarterly={isQuarterly}
+          currency={statements.currency}
+          isRevenueHidden={statements.isRevenueHidden}
+        />
       )}
 
       {/* Balance Sheet */}
@@ -205,13 +215,6 @@ export function FinancialsView({ statements, statementType = 'all' }: Financials
       {showCashFlow && statements.cashFlows.length > 0 && (
         <CashFlowSection data={statements.cashFlows} isQuarterly={isQuarterly} currency={statements.currency} />
       )}
-
-      {/* Footer */}
-      <PanelRow>
-        <Text color={palette.textTertiary}>
-          Data as of {statements.asOfDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
-        </Text>
-      </PanelRow>
     </Panel>
   );
 }

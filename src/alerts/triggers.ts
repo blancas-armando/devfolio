@@ -7,6 +7,7 @@ import { getWatchlist } from '../db/watchlist.js';
 import { getHoldings } from '../db/portfolio.js';
 import { getQuotes, getEventsCalendar } from '../services/market.js';
 import { formatMoney } from '../utils/format.js';
+import { describePriceDay } from '../utils/priceDay.js';
 import type { Quote } from '../types/index.js';
 import { createAlert, getAlertConfig, getTodayAlertCount, wasAlerted } from './store.js';
 import type { Alert, AlertConfig, AlertSeverity, AlertType } from './types.js';
@@ -51,6 +52,9 @@ function describeMove(quote: Quote, isWatched: boolean, isHolding: boolean, conf
 
   const direction = changePercent > 0 ? 'up' : 'down';
   const percent = Math.abs(changePercent);
+  const day = describePriceDay(quote);
+  const move = `${direction} ${percent.toFixed(2)}%`;
+  const cost = formatMoney(price, quote.currency);
   // The close a move started from stays the same until the next trading day
   const previousClose = (price - change).toFixed(4);
 
@@ -59,7 +63,9 @@ function describeMove(quote: Quote, isWatched: boolean, isHolding: boolean, conf
     severity: moveSeverity(changePercent),
     symbol,
     title: `${symbol} ${direction} ${percent.toFixed(1)}%`,
-    message: `${symbol} is ${direction} ${percent.toFixed(2)}% today at ${formatMoney(price, quote.currency)}`,
+    message: day === undefined || day === 'today'
+      ? `${symbol} is ${move}${day ? ' today' : ''} at ${cost}`
+      : `${symbol} was ${move} at the ${day}, ${cost}`,
     occurrence: `${direction} from ${previousClose}`,
     data: { price, changePercent, isHolding },
   }];
@@ -85,13 +91,12 @@ async function findEarnings(symbols: string[], config: AlertConfig): Promise<New
     const daysUntil = (Date.parse(day) - Date.parse(toDay(new Date()))) / DAY_MS;
     if (daysUntil > config.earningsLookAheadDays) return [];
 
-    const when = daysUntil === 0 ? 'today' : daysUntil === 1 ? 'tomorrow' : `in ${daysUntil} days`;
     const longDate = date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
     return [{
       type: 'earnings_soon' as const,
       severity: daysUntil <= 1 ? 'warning' as const : 'info' as const,
       symbol,
-      title: `${symbol} earnings ${when}`,
+      title: `${symbol} earnings on ${longDate}`,
       message: `${symbol} reports earnings on ${longDate}`,
       occurrence: `earnings on ${day}`,
       data: { date: day, daysUntil },

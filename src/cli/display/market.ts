@@ -6,6 +6,7 @@
 import chalk from 'chalk';
 import type { MarketOverview, EventsCalendar } from '../../services/market.js';
 import type { MarketBrief } from '../../services/brief.js';
+import { formatEventDate } from '../../utils/format.js';
 import { stripAnsi, wrapText } from '../ui.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -124,7 +125,7 @@ export function displayEventsCalendar(calendar: EventsCalendar): void {
     console.log(chalk.cyan('│') + ' ' + noEarnings + ' '.repeat(Math.max(0, innerWidth - stripAnsi(noEarnings).length)) + ' ' + chalk.cyan('│'));
   } else {
     for (const event of calendar.earnings.slice(0, 8)) {
-      const dateStr = event.date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      const dateStr = formatEventDate(event.date);
       const estStr = event.estimate !== null ? chalk.dim(`Est: $${event.estimate.toFixed(2)}`) : '';
       const nameTrunc = event.name.length > 25 ? event.name.slice(0, 22) + '...' : event.name;
       const line = `${chalk.yellow(dateStr.padEnd(8))} ${chalk.white(event.symbol.padEnd(6))} ${chalk.dim(nameTrunc.padEnd(26))} ${estStr}`;
@@ -142,7 +143,7 @@ export function displayEventsCalendar(calendar: EventsCalendar): void {
     console.log(chalk.cyan('│') + ' ' + noDividends + ' '.repeat(Math.max(0, innerWidth - stripAnsi(noDividends).length)) + ' ' + chalk.cyan('│'));
   } else {
     for (const event of calendar.dividends.slice(0, 8)) {
-      const dateStr = event.exDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      const dateStr = formatEventDate(event.exDate);
       const yieldStr = event.yield !== null ? chalk.green(`${(event.yield * 100).toFixed(2)}% yield`) : '';
       const amtStr = event.amount !== null ? chalk.dim(`$${event.amount.toFixed(2)}/share`) : '';
       const line = `${chalk.yellow(dateStr.padEnd(8))} ${chalk.white(event.symbol.padEnd(6))} ${amtStr.padEnd(20)} ${yieldStr}`;
@@ -331,7 +332,7 @@ export function displayMarketBrief(brief: MarketBrief): void {
     console.log(chalk.cyan('├─') + chalk.cyan(' EARNINGS THIS WEEK ') + chalk.cyan('─'.repeat(Math.max(0, width - 24))) + chalk.cyan('┤'));
 
     for (const earning of data.upcomingEarnings.slice(0, 4)) {
-      const earnDateStr = earning.date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+      const earnDateStr = formatEventDate(earning.date, { weekday: 'short' });
       const estStr = earning.estimate !== null ? `Est: $${earning.estimate.toFixed(2)}` : '';
       const line = `${chalk.yellow(earnDateStr.padEnd(12))} ${chalk.white(earning.symbol.padEnd(6))} ${chalk.dim(earning.name.slice(0, 25).padEnd(26))} ${chalk.dim(estStr)}`;
       const stripped = stripAnsi(line);

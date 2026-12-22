@@ -4,7 +4,7 @@ import { complete } from '../ai/client.js';
 import { extractJson } from '../ai/json.js';
 import { buildResearchPrompt } from '../ai/promptLibrary.js';
 import { AIProviderError } from '../ai/errors.js';
-import { formatLargeMoney, formatMoney, formatPercentValue, formatRatio, majorCurrency } from '../utils/format.js';
+import { formatEventDate, formatLargeMoney, formatMoney, formatPercentValue, formatRatio, majorCurrency } from '../utils/format.js';
 import { getCompanyProfile, type CompanyProfile } from './market.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -231,9 +231,9 @@ function formatDataForPrompt(data: ExtendedCompanyData): string {
 
   const financials = `
 Revenue: ${total(p.revenue)}
-Revenue Growth: ${percent(p.revenueGrowth)}
+Revenue Growth (latest quarter vs a year earlier): ${percent(p.revenueGrowth)}
 Gross Margin: ${percent(p.grossMargin)}
-Operating Margin: ${percent(p.operatingMargin)}
+Operating Margin${p.isOperatingMarginAdjusted ? ' (before special charges)' : ''}: ${percent(p.operatingMargin)}
 Net Margin: ${percent(p.profitMargin)}
 EBITDA: ${total(p.ebitda)}
 Operating Cash Flow: ${total(p.operatingCashFlow)}
@@ -262,7 +262,7 @@ Payout Ratio: ${percent(p.payoutRatio)}
 
   const earnings = data.earningsHistory.length > 0
     ? data.earningsHistory.slice(0, 4).map(e =>
-        `${e.quarter}: EPS ${e.epsActual?.toFixed(2) ?? 'N/A'} vs est ${e.epsEstimate?.toFixed(2) ?? 'N/A'} (${formatPercentValue(e.surprise)} surprise)`
+        `${e.quarter}: adjusted EPS ${e.epsActual?.toFixed(2) ?? 'N/A'} vs est ${e.epsEstimate?.toFixed(2) ?? 'N/A'}`
       ).join('\n')
     : 'No earnings history available';
 
@@ -275,7 +275,7 @@ Payout Ratio: ${percent(p.payoutRatio)}
     : 'No recent upgrades/downgrades';
 
   const nextEarnings = data.earningsDate
-    ? data.earningsDate.toLocaleDateString()
+    ? formatEventDate(data.earningsDate, { year: 'numeric' })
     : 'Not scheduled';
 
   return `
@@ -287,7 +287,7 @@ EMPLOYEES: ${p.employees?.toLocaleString() ?? 'N/A'}
 DESCRIPTION:
 ${p.description}
 
-CURRENT PRICE: ${price(p.price)} (${formatPercentValue(p.changePercent)} today)
+CURRENT PRICE: ${price(p.price)} (${formatPercentValue(p.changePercent)} in the latest session)
 52-WEEK RANGE: ${price(p.low52w)} - ${price(p.high52w)}
 
 FINANCIALS (TTM):

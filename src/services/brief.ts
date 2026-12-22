@@ -35,10 +35,11 @@ function formatDataForAI(data: MarketBriefData): string {
   const lines: string[] = [];
 
   // Indices
+  lines.push(`STOCK PRICES ARE FROM: ${data.priceDay ?? 'the last session'}\n`);
   lines.push('INDICES:');
   for (const idx of data.indices) {
     lines.push(
-      `  ${idx.name}: ${idx.price.toFixed(2)} (${idx.changePercent >= 0 ? '+' : ''}${idx.changePercent.toFixed(2)}% today, ${idx.weekChange !== null ? `${idx.weekChange >= 0 ? '+' : ''}${idx.weekChange.toFixed(1)}% week` : 'n/a week'})`
+      `  ${idx.name}: ${idx.price.toFixed(2)} (${idx.changePercent >= 0 ? '+' : ''}${idx.changePercent.toFixed(2)}%, ${idx.weekChange !== null ? `${idx.weekChange >= 0 ? '+' : ''}${idx.weekChange.toFixed(1)}% week` : 'n/a week'})`
     );
   }
 
@@ -117,7 +118,7 @@ async function generateNarrative(data: MarketBriefData): Promise<Pick<MarketBrie
 
   try {
     const marketData = formatDataForAI(data);
-    const prompt = buildMarketBriefPrompt(marketData);
+    const prompt = buildMarketBriefPrompt(marketData, data.priceDay);
 
     const response = await complete(
       {

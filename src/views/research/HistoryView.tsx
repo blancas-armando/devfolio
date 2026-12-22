@@ -12,7 +12,8 @@ import { Panel, PanelRow, Section } from '../../components/core/Panel/index.js';
 import { palette, semantic } from '../../design/tokens.js';
 import { generateSparkline } from '../../design/symbols.js';
 import { ReturnsGrid } from '../../components/data/ReturnsGrid.js';
-import { formatLargeMoney, formatMoney } from '../../utils/format.js';
+import { ADJUSTED_NOTE, HIDDEN_REVENUE_NOTE } from '../../constants/index.js';
+import { formatEventDate, formatLargeMoney, formatMoment, formatMoney } from '../../utils/format.js';
 
 export interface HistoryViewProps {
   analysis: HistoricalAnalysis;
@@ -87,6 +88,8 @@ export function HistoryView({ analysis }: HistoryViewProps): React.ReactElement 
     return `${count} ${isQuarterly ? 'quarter' : 'year'}${count === 1 ? '' : 's'}`;
   };
 
+  const margins = [analysis.grossMarginHistory, analysis.operatingMarginHistory, analysis.netMarginHistory];
+
   const items = [
     { label: '1M', value: analysis.returns.oneMonth },
     { label: '3M', value: analysis.returns.threeMonth },
@@ -115,7 +118,7 @@ export function HistoryView({ analysis }: HistoryViewProps): React.ReactElement 
       </PanelRow>
 
       {/* Performance Returns */}
-      <Section title="Performance">
+      <Section title="Price Performance (without dividends)">
         <ReturnsGrid items={items} />
       </Section>
 
@@ -132,7 +135,7 @@ export function HistoryView({ analysis }: HistoryViewProps): React.ReactElement 
           </InkBox>
           <Text color={palette.textMuted}>
             {analysis.priceMilestones.allTimeHighDate
-              ? analysis.priceMilestones.allTimeHighDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+              ? formatEventDate(analysis.priceMilestones.allTimeHighDate, { day: undefined, year: 'numeric' })
               : ''}
           </Text>
         </PanelRow>
@@ -147,7 +150,7 @@ export function HistoryView({ analysis }: HistoryViewProps): React.ReactElement 
           </InkBox>
           <Text color={palette.textMuted}>
             {analysis.priceMilestones.allTimeLowDate
-              ? analysis.priceMilestones.allTimeLowDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+              ? formatEventDate(analysis.priceMilestones.allTimeLowDate, { day: undefined, year: 'numeric' })
               : ''}
           </Text>
         </PanelRow>
@@ -174,19 +177,23 @@ export function HistoryView({ analysis }: HistoryViewProps): React.ReactElement 
         <MetricTrendRow label="Revenue" metrics={analysis.revenueHistory} formatter={formatStatement} growthRate={analysis.revenueGrowthRate} />
         <MetricTrendRow label="EPS" metrics={analysis.epsHistory} formatter={formatEps} growthRate={analysis.epsGrowthRate} />
         <MetricTrendRow label="Free Cash Flow" metrics={analysis.fcfHistory} formatter={formatStatement} />
+        {analysis.isRevenueHidden && <PanelRow><Text color={palette.textTertiary}>{HIDDEN_REVENUE_NOTE}</Text></PanelRow>}
       </Section>
 
       {/* Margin Trends */}
-      <Section title={`Margin Trends (${periodCount(analysis.grossMarginHistory, analysis.operatingMarginHistory, analysis.netMarginHistory)})`}>
-        <PanelRow>
-          <InkBox width={18}><Text color={palette.textTertiary}>Margin</Text></InkBox>
-          <InkBox width={12}><Text color={palette.textTertiary}>Latest</Text></InkBox>
-          <InkBox width={12}><Text color={palette.textTertiary}>Trend</Text></InkBox>
-        </PanelRow>
-        <MetricTrendRow label="Gross Margin" metrics={analysis.grossMarginHistory} formatter={formatPct} />
-        <MetricTrendRow label="Operating Margin" metrics={analysis.operatingMarginHistory} formatter={formatPct} />
-        <MetricTrendRow label="Net Margin" metrics={analysis.netMarginHistory} formatter={formatPct} />
-      </Section>
+      {margins.flat().some(margin => margin.value !== null) && (
+        <Section title={`Margin Trends (${periodCount(...margins)})`}>
+          <PanelRow>
+            <InkBox width={18}><Text color={palette.textTertiary}>Margin</Text></InkBox>
+            <InkBox width={12}><Text color={palette.textTertiary}>Latest</Text></InkBox>
+            <InkBox width={12}><Text color={palette.textTertiary}>Trend</Text></InkBox>
+          </PanelRow>
+          <MetricTrendRow label="Gross Margin" metrics={analysis.grossMarginHistory} formatter={formatPct} />
+          <MetricTrendRow label={`Operating Margin${analysis.isOperatingMarginAdjusted ? '*' : ''}`} metrics={analysis.operatingMarginHistory} formatter={formatPct} />
+          <MetricTrendRow label="Net Margin" metrics={analysis.netMarginHistory} formatter={formatPct} />
+          {analysis.isOperatingMarginAdjusted && <PanelRow><Text color={palette.textTertiary}>{ADJUSTED_NOTE}</Text></PanelRow>}
+        </Section>
+      )}
 
       {/* Valuation */}
       <Section title="Valuation">
@@ -247,11 +254,11 @@ export function HistoryView({ analysis }: HistoryViewProps): React.ReactElement 
       )}
 
       {/* Footer */}
-      <PanelRow>
-        <Text color={palette.textTertiary}>
-          Data as of {analysis.asOfDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
-        </Text>
-      </PanelRow>
+      {analysis.asOfDate && (
+        <PanelRow>
+          <Text color={palette.textTertiary}>Price as of {formatMoment(analysis.asOfDate)}</Text>
+        </PanelRow>
+      )}
     </Panel>
   );
 }

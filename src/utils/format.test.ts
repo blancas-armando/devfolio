@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { formatLargeMoney, formatMoney } from './format.js';
+import { formatEventDate, formatLargeMoney, formatMoney } from './format.js';
 import { createLogger } from './logger.js';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -28,4 +28,10 @@ it('keeps log lines off the screen unless DEBUG is set', () => {
   vi.stubEnv('DEBUG', '1');
   log.error('Failed');
   expect(print).toHaveBeenCalledOnce();
+});
+
+it('keeps the day of an ex-dividend date in every time zone', () => {
+  vi.stubEnv('TZ', 'America/Los_Angeles');
+
+  expect(formatEventDate(new Date('2027-01-06T00:00:00Z'))).toBe('Jan 6');
 });
