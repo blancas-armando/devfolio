@@ -43,6 +43,7 @@ import { MarketBriefView } from '../views/market/MarketBrief.js';
 import { MarketPulseView } from '../views/market/MarketPulse.js';
 import { StockProfile } from '../views/stock/StockProfile.js';
 import { StockComparisonView } from '../views/stock/StockComparison.js';
+import { CompsView } from '../views/stock/CompsView.js';
 import { NewsFeed } from '../views/news/NewsFeed.js';
 import { ArticleView } from '../views/news/Article.js';
 import { FilingsListView } from '../views/news/FilingsList.js';
@@ -66,6 +67,7 @@ import { RecallView } from '../views/chat/RecallView.js';
 // Data Services
 import { getMarketBrief } from '../services/brief.js';
 import { getMarketPulse } from '../services/pulse.js';
+import { getComps } from '../services/comps.js';
 import { getCompanyProfile, compareStocks, getNewsFeed, fetchArticleContent, getQuote, getQuotes, findUnknownSymbols, getEventsCalendar, MAX_NEWS_SYMBOLS } from '../services/market.js';
 import { getQuickTake } from '../services/quicktake.js';
 import { getRelatedStocks, runScreener, getAvailablePresets } from '../services/screener.js';
@@ -120,6 +122,7 @@ import {
   parseETFCommand,
   parseCompareCommand,
   parseStockCompareCommand,
+  parseCompsCommand,
   parseScreenCommand,
   parseWhyCommand,
   parseFinancialsCommand,
@@ -145,6 +148,7 @@ let lastComparison: { symbols: string[]; type: 'stocks' | 'etfs' } | null = null
 
 // More columns than this don't fit next to each other
 const MAX_STOCKS = 4;
+const MAX_PEERS = 10;
 const MAX_FUNDS = 3;
 
 const TRY_AGAIN = 'Check your connection and try again in a minute';
@@ -435,6 +439,33 @@ async function routeCommand(command: string, dispatch: Dispatch, signal: AbortSi
       dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<StockProfile profile={profile} quickTake={quickTake} aiError={aiError} relatedStocks={relatedStocks} timeframe={stockCmd.timeframe} logo={logo} />) });
     } catch (error) {
       show(createFailureBlock(`Failed to load ${stockCmd.symbol}`, error));
+    }
+    return;
+  }
+
+  // Comps
+  const compsSymbols = parseCompsCommand(originalCommand);
+  if (compsSymbols) {
+    const [symbol, ...ownPeers] = compsSymbols;
+    if (ownPeers.length > MAX_PEERS) {
+      show(createErrorBlock(`Choose up to ${MAX_PEERS} peers`, ['For example: comps KO PEP MNST KDP']));
+      return;
+    }
+    try {
+      const comps = await getComps(symbol, ownPeers);
+      if (!comps) {
+        show(createErrorBlock(`Symbol not found: ${symbol}`, ['Check the spelling']));
+        return;
+      }
+      const missing = ownPeers.filter(peer => !comps.peers.some(found => found.symbol === peer));
+      if (missing.length > 0) show(createErrorBlock(`Symbol not found: ${missing.join(', ')}`, ['Check the spelling']));
+      if (comps.peers.length === 0) {
+        show(createErrorBlock(`No similar companies found for ${symbol}`, [`Name some yourself: comps ${symbol} AAPL MSFT`, `For a fund: compare ${symbol} VTI`]));
+        return;
+      }
+      show(createComponentBlock(<CompsView comps={comps} />));
+    } catch (error) {
+      show(createFailureBlock(`Failed to load comps for ${symbol}`, error));
     }
     return;
   }

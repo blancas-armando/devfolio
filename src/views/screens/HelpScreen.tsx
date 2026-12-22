@@ -45,6 +45,7 @@ const sections: CommandSection[] = [
       { cmd: 'hist <SYM>', desc: 'Historical trends & milestones' },
       { cmd: 'why <SYM>', desc: 'Explain stock movement' },
       { cmd: 'cs <S1> <S2>...', desc: 'Compare 2 to 4 stocks', everyday: true },
+      { cmd: 'comps <SYM> [PEERS]', desc: 'Valuation next to similar companies', everyday: true },
     ],
   },
   {

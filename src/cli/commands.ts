@@ -115,6 +115,13 @@ export function parseStockCompareCommand(input: string): string[] | null {
   return parseComparison(input, 'cs');
 }
 
+/** The company first, then any peers the user named */
+export function parseCompsCommand(input: string): string[] | null {
+  const match = input.match(/^comps\s+(.+)$/i);
+  const symbols = match ? splitList(match[1]) : [];
+  return symbols.length > 0 && symbols.every(isSymbol) ? [...new Set(symbols.map(toSymbol))] : null;
+}
+
 export interface FinancialsCommandResult {
   symbol: string;
   type?: 'income' | 'balance' | 'cashflow';
