@@ -8,16 +8,16 @@ import asciichart from 'asciichart';
 import type { CompanyProfile } from '../../services/market.js';
 import type { QuickTake } from '../../services/quicktake.js';
 import type { RelatedStock } from '../../services/screener.js';
-import { formatCurrency, formatPercent } from '../../utils/format.js';
+import { formatCurrency, formatPercent, formatPercentValue } from '../../utils/format.js';
 import {
   stripAnsi,
   wrapText,
   truncateText,
   formatLargeNumber,
   formatRatio,
-  formatPercentValue,
   drawSection,
 } from '../ui.js';
+import { samplePoints } from '../../components/data/samplePoints.js';
 import { showHint } from '../hints.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -118,9 +118,9 @@ export function displayCompanyProfile(
   drawSection('Financials', [
     ['Revenue (TTM)', formatLargeNumber(profile.revenue)],
     ['Revenue Growth', formatPercentValue(profile.revenueGrowth)],
-    ['Gross Margin', formatPercentValue(profile.grossMargin)],
-    ['Operating Margin', formatPercentValue(profile.operatingMargin)],
-    ['Profit Margin', formatPercentValue(profile.profitMargin)],
+    ['Gross Margin', formatPercentValue(profile.grossMargin, false)],
+    ['Operating Margin', formatPercentValue(profile.operatingMargin, false)],
+    ['Profit Margin', formatPercentValue(profile.profitMargin, false)],
     ['EBITDA', formatLargeNumber(profile.ebitda)],
     ['Operating CF', formatLargeNumber(profile.operatingCashFlow)],
     ['CapEx', formatLargeNumber(profile.capitalExpenditures)],
@@ -139,9 +139,9 @@ export function displayCompanyProfile(
   // Dividends Section (if applicable)
   if (profile.dividendYield && profile.dividendYield > 0) {
     drawSection('Dividends', [
-      ['Dividend Yield', formatPercentValue(profile.dividendYield)],
+      ['Dividend Yield', formatPercentValue(profile.dividendYield, false)],
       ['Dividend Rate', profile.dividendRate ? formatCurrency(profile.dividendRate) : 'N/A'],
-      ['Payout Ratio', formatPercentValue(profile.payoutRatio)],
+      ['Payout Ratio', formatPercentValue(profile.payoutRatio, false)],
       ['Ex-Dividend', profile.exDividendDate ?? 'N/A'],
     ], width);
   }
@@ -216,15 +216,7 @@ export function displayCompanyProfile(
 
     // Resample data if needed
     const chartWidth = innerWidth - 10;
-    let chartData = profile.historicalPrices;
-    if (chartData.length > chartWidth) {
-      const resampled: number[] = [];
-      const step = chartData.length / chartWidth;
-      for (let i = 0; i < chartWidth; i++) {
-        resampled.push(chartData[Math.floor(i * step)]);
-      }
-      chartData = resampled;
-    }
+    const chartData = samplePoints(profile.historicalPrices, chartWidth);
 
     // Generate chart
     const chart = asciichart.plot(chartData, {
@@ -361,7 +353,7 @@ export function displayStockComparison(profiles: CompanyProfile[]): void {
   const fmtPrice = (v: number) => '$' + v.toFixed(2);
   const fmtPct = (v: number | null) => v === null ? '--' : (v >= 0 ? '+' : '') + v.toFixed(1) + '%';
   const fmtRatioVal = (v: number | null) => v === null ? '--' : v.toFixed(1);
-  const fmtPctVal = (v: number | null) => v === null ? '--' : (v * 100).toFixed(1) + '%';
+  const fmtPctVal = (v: number | null) => v === null ? '--' : v.toFixed(1) + '%';
   const fmtLarge = (v: number | null) => {
     if (v === null) return '--';
     if (v >= 1e12) return '$' + (v / 1e12).toFixed(1) + 'T';

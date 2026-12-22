@@ -49,62 +49,70 @@ import { getLastNewsArticles, getLastFilings, getLastFilingsSymbol } from './sta
 // Command Parsers
 // ═══════════════════════════════════════════════════════════════════════════
 
+/** AAPL, BRK.B, 0700.HK, NOVO-B.CO, BTC-USD or ^GSPC: always with a letter, so a plain number is not one */
+const SYMBOL = String.raw`(?=\S*[a-z])(?:\^[a-z0-9]{1,9}|[a-z0-9&-]{1,12}[.=][a-z]{1,4}|[a-z0-9]{1,5}(?:-[a-z]{1,4})?)`;
+
+const SYMBOL_ONLY = new RegExp(`^${SYMBOL}$`, 'i');
+
+export function isSymbol(input: string): boolean {
+  return SYMBOL_ONLY.test(input);
+}
+
+/** Yahoo writes share classes with a dash: BRK.B is BRK-B */
+export function toSymbol(input: string): string {
+  return input.toUpperCase().replace(/\.([ABC])$/, '-$1');
+}
+
+/** The words of a list such as "AAPL msft, GOOGL and NVDA" */
+export function splitList(input: string): string[] {
+  return input.split(/[\s,]+/).filter(word => word && !['and', 'vs', '&'].includes(word));
+}
+
+/** Match a command word followed by a symbol and, if given, a pattern for what may come after it */
+function matchSymbolCommand(input: string, words: string, after = ''): RegExpMatchArray | null {
+  return input.match(new RegExp(`^(?:${words})\\s+(${SYMBOL})${after}$`, 'i'));
+}
+
+function parseSymbolCommand(input: string, words: string): string | null {
+  const match = matchSymbolCommand(input, words);
+  return match && toSymbol(match[1]);
+}
+
 export function parseStockCommand(input: string): { symbol: string; timeframe?: string } | null {
   // Match: s AAPL, s AAPL 1y, stock MSFT 3m, s AAPL max
-  const stockMatch = input.match(/^(?:s|stock)\s+([A-Za-z]{1,5})(?:\s+(1d|5d|1m|3m|6m|1y|5y|10y|max|all))?$/i);
-  if (stockMatch) {
-    return {
-      symbol: stockMatch[1].toUpperCase(),
-      timeframe: stockMatch[2]?.toLowerCase(),
-    };
-  }
-  return null;
+  const match = matchSymbolCommand(input, 's|stock', String.raw`(?:\s+(1d|5d|1m|3m|6m|1y|5y|10y|max|all))?`);
+  return match && { symbol: toSymbol(match[1]), timeframe: match[2]?.toLowerCase() };
 }
 
 export function parseReportCommand(input: string): string | null {
-  const reportMatch = input.match(/^(?:r|report|primer|research)\s+([A-Za-z]{1,5})$/i);
-  if (reportMatch) return reportMatch[1].toUpperCase();
-  return null;
+  return parseSymbolCommand(input, 'r|report|primer|research');
 }
 
 export function parseEarningsCommand(input: string): string | null {
-  const earningsMatch = input.match(/^(?:e|earnings)\s+([A-Za-z]{1,5})$/i);
-  if (earningsMatch) return earningsMatch[1].toUpperCase();
-  return null;
+  return parseSymbolCommand(input, 'e|earnings');
 }
 
 export function parseETFCommand(input: string): string | null {
-  const etfMatch = input.match(/^(?:etf|fund)\s+([A-Za-z]{1,5})$/i);
-  if (etfMatch) return etfMatch[1].toUpperCase();
-  return null;
-}
-
-export function parseCompareCommand(input: string): string[] | null {
-  const compareMatch = input.match(/^(?:compare|cmp|vs)\s+([A-Za-z]{1,5})\s+([A-Za-z]{1,5})(?:\s+([A-Za-z]{1,5}))?$/i);
-  if (compareMatch) {
-    const symbols = [compareMatch[1].toUpperCase(), compareMatch[2].toUpperCase()];
-    if (compareMatch[3]) symbols.push(compareMatch[3].toUpperCase());
-    return symbols;
-  }
-  return null;
-}
-
-export function parseStockCompareCommand(input: string): string[] | null {
-  const match = input.match(/^cs\s+([A-Za-z]{1,5})(?:\s+([A-Za-z]{1,5}))(?:\s+([A-Za-z]{1,5}))?(?:\s+([A-Za-z]{1,5}))?$/i);
-  if (match) {
-    const symbols: string[] = [];
-    for (let i = 1; i <= 4; i++) {
-      if (match[i]) symbols.push(match[i].toUpperCase());
-    }
-    if (symbols.length >= 2) return symbols;
-  }
-  return null;
+  return parseSymbolCommand(input, 'etf|fund');
 }
 
 export function parseWhyCommand(input: string): string | null {
-  const whyMatch = input.match(/^why\s+([A-Za-z]{1,5})$/i);
-  if (whyMatch) return whyMatch[1].toUpperCase();
-  return null;
+  return parseSymbolCommand(input, 'why');
+}
+
+/** Two or more symbols, without repeats. The caller decides how many are too many. */
+function parseComparison(input: string, words: string): string[] | null {
+  const match = input.match(new RegExp(`^(?:${words})\\s+(.+)$`, 'i'));
+  const symbols = match ? splitList(match[1]) : [];
+  return symbols.length >= 2 && symbols.every(isSymbol) ? [...new Set(symbols.map(toSymbol))] : null;
+}
+
+export function parseCompareCommand(input: string): string[] | null {
+  return parseComparison(input, 'compare|cmp|vs');
+}
+
+export function parseStockCompareCommand(input: string): string[] | null {
+  return parseComparison(input, 'cs');
 }
 
 export interface FinancialsCommandResult {
@@ -115,9 +123,13 @@ export interface FinancialsCommandResult {
 
 export function parseFinancialsCommand(input: string): FinancialsCommandResult | null {
   // Match: fin AAPL, fin AAPL income, fin AAPL q, fin AAPL income q
-  const match = input.match(/^(?:fin|financials|statements)\s+([A-Za-z]{1,5})(?:\s+(income|balance|cashflow|cf|is|bs|q|quarterly))?(?:\s+(q|quarterly))?$/i);
+  const match = matchSymbolCommand(
+    input,
+    'fin|financials|statements',
+    String.raw`(?:\s+(income|balance|cashflow|cf|is|bs|q|quarterly))?(?:\s+(q|quarterly))?`
+  );
   if (match) {
-    const symbol = match[1].toUpperCase();
+    const symbol = toSymbol(match[1]);
     let type: 'income' | 'balance' | 'cashflow' | undefined;
     let period: 'annual' | 'quarterly' = 'annual';
 
@@ -143,10 +155,10 @@ export interface HistoryCommandResult {
 
 export function parseHistoryCommand(input: string): HistoryCommandResult | null {
   // Match: history AAPL, hist AAPL, hist AAPL q, hist AAPL quarterly
-  const match = input.match(/^(?:history|hist)\s+([A-Za-z]{1,5})(?:\s+(q|quarterly))?$/i);
+  const match = matchSymbolCommand(input, 'history|hist', String.raw`(?:\s+(q|quarterly))?`);
   if (match) {
     return {
-      symbol: match[1].toUpperCase(),
+      symbol: toSymbol(match[1]),
       period: match[2] ? 'quarterly' : 'annual',
     };
   }
@@ -180,7 +192,7 @@ export async function showStock(symbol: string, timeframe?: string): Promise<voi
   }
 
   // Fetch AI quick take and related stocks in parallel
-  const [quickTake, relatedStocks] = await Promise.all([
+  const [{ quickTake }, relatedStocks] = await Promise.all([
     getQuickTake(profile),
     getRelatedStocks(upperSymbol),
   ]);
@@ -306,7 +318,7 @@ export async function showETFComparison(symbols: string[]): Promise<void> {
 }
 
 export async function showFilings(symbol: string): Promise<void> {
-  const filings = await getRecentFilings(symbol.toUpperCase(), ['10-K', '10-Q', '8-K'], 15);
+  const filings = await getRecentFilings(symbol.toUpperCase(), undefined, 15);
 
   if (filings.length === 0) {
     console.log('');

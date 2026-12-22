@@ -3,7 +3,9 @@
  * Generates AI-powered daily market summaries
  */
 
-import { complete } from '../ai/client.js';
+import { complete, isAIAvailable } from '../ai/client.js';
+import { usesOnlyChatGPT } from '../ai/config.js';
+import { explainMissingAnswer } from '../ai/errors.js';
 import { extractJson } from '../ai/json.js';
 import { buildMarketBriefPrompt } from '../ai/promptLibrary.js';
 import { getMarketBriefData, type MarketBriefData } from './market.js';
@@ -19,6 +21,14 @@ export interface MarketNarrative {
 export interface MarketBrief {
   data: MarketBriefData;
   narrative: MarketNarrative | null;
+  /** Why there is no narrative, when one was expected */
+  aiError?: string;
+}
+
+/** In words, because the AI has called a day broadly weak when most stocks rose */
+export function describeBreadth({ advancing, declining, total }: MarketBriefData['breadth']): string {
+  const most = advancing > declining ? 'Most stocks rose' : declining > advancing ? 'Most stocks fell' : 'Stocks were evenly split';
+  return `${most} (${advancing} up, ${declining} down, of ${total} large companies)`;
 }
 
 function formatDataForAI(data: MarketBriefData): string {
@@ -78,13 +88,11 @@ function formatDataForAI(data: MarketBriefData): string {
   }
 
   // Breadth
-  lines.push(
-    `\nMARKET BREADTH: ${data.breadth.advancing} advancing, ${data.breadth.declining} declining (ratio: ${(data.breadth.advancing / Math.max(data.breadth.declining, 1)).toFixed(2)})`
-  );
+  lines.push(`\nMARKET BREADTH: ${describeBreadth(data.breadth)}`);
 
   // News
   lines.push('\nTOP NEWS:');
-  for (const news of data.topNews.slice(0, 5)) {
+  for (const news of data.topNews) {
     lines.push(`  - ${news.title} (${news.publisher})`);
   }
 
@@ -103,7 +111,10 @@ function isMarketNarrative(obj: unknown): obj is MarketNarrative {
   );
 }
 
-async function generateNarrative(data: MarketBriefData): Promise<MarketNarrative | null> {
+async function generateNarrative(data: MarketBriefData): Promise<Pick<MarketBrief, 'narrative' | 'aiError'>> {
+  // Someone whose ChatGPT sign-in ended should hear about it, so ask anyway and show the error
+  if (!isAIAvailable() && !usesOnlyChatGPT()) return { narrative: null };
+
   try {
     const marketData = formatDataForAI(data);
     const prompt = buildMarketBriefPrompt(marketData);
@@ -116,26 +127,21 @@ async function generateNarrative(data: MarketBriefData): Promise<MarketNarrative
       'summary'
     );
 
-    if (!response.content) return null;
+    const result = extractJson<MarketNarrative>(response.content ?? '', isMarketNarrative);
+    if (!result.success || !result.data) throw new Error("The answer isn't in the format asked for");
 
-    const result = extractJson<MarketNarrative>(response.content, isMarketNarrative);
-    if (!result.success) return null;
-
-    return result.data;
-  } catch {
-    return null;
+    return { narrative: result.data };
+  } catch (error) {
+    return {
+      narrative: null,
+      aiError: explainMissingAnswer(error),
+    };
   }
 }
 
 export async function getMarketBrief(): Promise<MarketBrief> {
-  // Fetch market data
   const data = await getMarketBriefData();
+  if (data.indices.length === 0) return { data, narrative: null };
 
-  // Generate AI narrative (if we have data)
-  let narrative: MarketNarrative | null = null;
-  if (data.indices.length > 0) {
-    narrative = await generateNarrative(data);
-  }
-
-  return { data, narrative };
+  return { data, ...(await generateNarrative(data)) };
 }

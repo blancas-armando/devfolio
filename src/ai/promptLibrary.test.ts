@@ -140,7 +140,6 @@ describe('Prompt Library', () => {
     it('should have error handling guidance', () => {
       const errorHandling = _testing.ERROR_HANDLING;
       expect(errorHandling).toContain('Missing data');
-      expect(errorHandling).toContain('Incomplete data');
       expect(errorHandling).toContain('Ambiguous request');
     });
   });
@@ -191,7 +190,12 @@ describe('Prompt Library', () => {
 
     it('should include a full example', () => {
       expect(prompt).toContain('EXAMPLE');
-      expect(prompt).toContain('Tech Leads Rally');
+      expect(prompt).toContain('Retailers Lead Stocks Higher');
+    });
+
+    it('should take reasons from the headlines, and say when there are none', () => {
+      expect(prompt).toContain('Take reasons only from TOP NEWS');
+      expect(prompt).toContain('No clear news explains the move');
     });
 
     it('should include output rules', () => {
@@ -235,7 +239,7 @@ describe('Prompt Library', () => {
 
     it('should include complete example', () => {
       expect(prompt).toContain('"executiveSummary"');
-      expect(prompt).toContain('Apple is a premium consumer');
+      expect(prompt).toContain('never its facts');
     });
   });
 

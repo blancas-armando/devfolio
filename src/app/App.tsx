@@ -311,11 +311,11 @@ async function routeCommand(command: string, dispatch: React.Dispatch<any>): Pro
         return;
       }
       // Fetch quick take and logo in parallel (logo uses website from profile)
-      const [quickTake, logo] = await Promise.all([
+      const [{ quickTake, aiError }, logo] = await Promise.all([
         getQuickTake(profile),
         getAsciiLogo(stockCmd.symbol, profile.website),
       ]);
-      dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<StockProfile profile={profile} quickTake={quickTake} relatedStocks={relatedStocks} timeframe={stockCmd.timeframe} logo={logo} />) });
+      dispatch({ type: 'APPEND_OUTPUT', block: createComponentBlock(<StockProfile profile={profile} quickTake={quickTake} aiError={aiError} relatedStocks={relatedStocks} timeframe={stockCmd.timeframe} logo={logo} />) });
     } catch {
       dispatch({ type: 'APPEND_OUTPUT', block: createErrorBlock(`Failed to load ${stockCmd.symbol}`, ['Check network connection']) });
     }

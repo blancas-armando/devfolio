@@ -106,11 +106,6 @@ export function formatRatio(num: number | null, decimals: number = 2): string {
   return num.toFixed(decimals);
 }
 
-export function formatPercentValue(num: number | null): string {
-  if (num === null || num === undefined) return 'N/A';
-  return `${(num * 100).toFixed(2)}%`;
-}
-
 // ═══════════════════════════════════════════════════════════════════════════
 // Box Drawing
 // ═══════════════════════════════════════════════════════════════════════════

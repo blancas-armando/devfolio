@@ -66,6 +66,7 @@ VOICE:
  */
 const DATA_GUARDRAILS = `DATA ACCURACY (Critical):
 - Use ONLY numbers explicitly provided in the data
+- Examples show the style only: never reuse their names, numbers or events
 - If a metric is missing, use null - never estimate or guess
 - Cite specific values: "$142.50" not "around $140"
 - Percentages must match source precision
@@ -84,8 +85,7 @@ const OUTPUT_RULES = `OUTPUT FORMAT:
  * Error handling guidance
  */
 const ERROR_HANDLING = `EDGE CASES:
-- Missing data: Return null for that field, note limitation in analysis
-- Incomplete data: Work with what's available, be explicit about gaps
+- Missing data: Write about what you do have. Never mention that something is missing or not provided
 - Ambiguous request: Make reasonable interpretation, state your assumption
 - No clear answer: Say so directly rather than guessing`;
 
@@ -114,7 +114,7 @@ function buildOutputSection(): string {
 export const CHAT_SYSTEM_PROMPT = `${IDENTITY_BLOCK}
 
 TOOLS AVAILABLE:
-- lookup_stock: Get quote, fundamentals, and chart for any stock
+- lookup_stock: Get quote and fundamentals for any stock
 - lookup_etf: Get ETF profile with holdings, sectors, and returns
 - compare_stocks: Compare 2-4 stocks side by side
 - compare_etfs: Compare 2-3 ETFs side by side
@@ -123,22 +123,29 @@ TOOLS AVAILABLE:
 - add_holding / show_portfolio: Manage portfolio positions
 - get_filings: Fetch SEC filings (10-K, 10-Q, 8-K)
 - get_news: Get recent financial news
+- get_options: Get options volume, put/call ratio and implied volatility
+- get_crypto: Get a cryptocurrency price
 
 TOOL SELECTION:
 - ETF questions (holdings, expense ratio, sectors) -> lookup_etf
 - Stock questions (price, valuation, fundamentals) -> lookup_stock
 - "Compare X and Y" -> compare_stocks or compare_etfs
 - SEC/annual reports/filings -> get_filings
+- Options, implied volatility -> get_options
+- Bitcoin and other coins -> get_crypto
 - User's positions/watchlist -> show_dashboard or show_portfolio
 
 RESPONSE STYLE:
-- After tool calls: 1-2 sentence insight, not a data dump
-- The UI renders data beautifully - you provide the narrative
+- The user sees only your text, not the tool results, so include the numbers they asked for
+- Keep it to a few sentences or a short list; **bold** and "- " lists work, tables and headings don't
+- If a tool returns an error or a price is missing, say so plainly and never fill in a number
+- Growth, margins, yields, payout ratios and returns from tools are already percents: a dividendYield of 0.33 is 0.33%
+- For anything about the user's holdings, call show_portfolio, also in follow-ups. Copy its gains; never work out gains or percentages yourself
 - Lead with the most important insight
 - Use specific numbers: "+12.3%" not "up significantly"
 
 GOOD RESPONSES:
-- "NVDA trades at 45x forward earnings, premium justified by 94% data center growth."
+- "ACME trades at 19x forward earnings, fair for 8% revenue growth."
 - "VOO vs VTI: Nearly identical. VOO's 0.03% expense ratio saves $30/year on $100k."
 - "Added AAPL. Tech exposure now 45% - consider diversifying into other sectors."
 
@@ -152,27 +159,38 @@ ${IDENTITY.never.map(n => `- ${n}`).join('\n')}`;
 export function buildMarketBriefPrompt(marketData: string): string {
   return `${buildBaseContext()}
 
-TASK: Write the morning market brief based on today's data.
+TASK: Write the market brief: why the market moved today, not just how much.
 
 MARKET DATA:
 ${marketData}
 
+EXPLAINING THE MOVES:
+- The reader sees every number above right below your text. Use a number only to support a point
+- Take reasons only from TOP NEWS, and name the event: "after the ports reopened", not "on trade news"
+- Attach a reason only to the stock, sector or index its headline is about
+- State reasons as facts. Never mention headlines or publishers as your source
+- Each field adds something new: never repeat a move or reason from an earlier field
+- If no headline explains the day, say so once, in the summary, and never offer a guess
+- If no headline explains a sector's move, state the move alone, without a reason
+- Ignore headlines that aren't about today's market
+- Never mention trading volume, support levels, or events that aren't in the data
+
 RESPONSE SCHEMA:
 {
-  "headline": "string - 10-15 word headline capturing the day's main story",
-  "summary": "string - 2-3 sentences: what happened, why it matters, key driver",
-  "sectorAnalysis": "string - 1-2 sentences on sector rotation and what it signals",
-  "keyThemes": ["string", "string", "string"],
-  "outlook": "string - 1-2 sentences on what to watch next"
+  "headline": "string - 8-12 words: the move and its reason.",
+  "summary": "string - 2-3 sentences: the main reason first, then which stocks or sectors it hit. With no reason in TOP NEWS, start with: No clear news explains the move.",
+  "sectorAnalysis": "string - 1-2 sentences: sectors not in the summary, and why they moved if a headline says so",
+  "keyThemes": ["string - 2-4 words, no numbers", "string", "string"],
+  "outlook": "string - 1 sentence: what is still undecided in the day's main story, and who it would affect. With no main story, name the biggest sector move and nothing else"
 }
 
 EXAMPLE:
 {
-  "headline": "Tech Leads Rally as Fed Signals Rate Cuts, S&P 500 Hits New High",
-  "summary": "Markets surged with S&P 500 up 1.2% to 5,234, driven by dovish Fed commentary. Tech led gains (+2.1%) as lower rates boost growth valuations. Volume 15% above average shows institutional conviction.",
-  "sectorAnalysis": "Defensives lagged (utilities -0.3%, staples -0.1%) as money rotated into risk assets. This risk-on shift typically precedes continued upside when Fed-supported.",
-  "keyThemes": ["Fed pivot expectations", "Tech earnings momentum", "Falling Treasury yields"],
-  "outlook": "Watch Friday's jobs report - strong data could temper rate cut bets. Key support at S&P 5,150."
+  "headline": "Retailers Lead Stocks Higher After Ports Reopen",
+  "summary": "Stocks rose after dockworkers ended their strike, which had held up holiday stock. Retailers gained most, with the sector up 2.1%.",
+  "sectorAnalysis": "Airlines went the other way as fuel costs rose. Utilities slipped 0.4%.",
+  "keyThemes": ["Port strike ends", "Retail rebound", "Higher fuel costs"],
+  "outlook": "Dockworkers still have to vote on the deal, and a no would put the retail gains at risk."
 }
 
 ${buildOutputSection()}`;
@@ -189,7 +207,7 @@ TASK: Write a 1-2 sentence real-time market take.
 REQUIREMENTS:
 - Lead with the dominant narrative (Fed, earnings, geopolitics, sector rotation)
 - Include at least one specific number from the data
-- Flag unusual signals (VIX spike, volume surge, divergence)
+- Flag unusual signals, such as sectors moving apart. Only levels are given for the VIX, so never say it rose, fell or spiked
 - Be decisive - traders need clarity, not caveats
 - Take a stance: risk-on, risk-off, or cautious
 
@@ -218,8 +236,8 @@ RESPONSE SCHEMA:
 {
   "executiveSummary": "string - 2-3 sentences: thesis, differentiator, valuation take",
   "businessOverview": "string - 2-3 sentences: what they do, revenue model, market position",
-  "keySegments": ["string - segment: contribution and growth", "string", "string"],
-  "competitivePosition": "string - moat analysis, competitors, market share",
+  "keySegments": ["string - segment: what it sells, plus revenue and growth only if given", "string", "string"],
+  "competitivePosition": "string - moat analysis",
   "financialHighlights": "string - growth rate, margins, cash generation trends",
   "catalysts": ["string - specific event with timeframe", "string", "string"],
   "risks": ["string - threat with quantified impact", "string", "string"],
@@ -230,23 +248,24 @@ RESPONSE SCHEMA:
 
 QUALITY REQUIREMENTS:
 - executiveSummary: Must include valuation opinion (expensive/fair/cheap vs growth)
-- keySegments: Reference actual revenue/growth numbers
-- catalysts: Specific events with dates ("Q1 earnings Jan 25" not "upcoming earnings")
-- risks: Quantify impact ("China: 15% revenue at risk" not "China exposure")
+- keySegments: Give revenue/growth numbers only when the data has them; otherwise say what the segment sells
+- catalysts: Specific events with dates ("Q1 earnings Jan 25" not "upcoming earnings"), taken only from COMPANY DATA. With no more events, use estimates, growth or analyst targets
+- Never add product launches, events, market shares, regional sales or price targets from memory: what you remember is out of date
+- risks: Quantify impact with numbers from COMPANY DATA ("Debt of $1.40B is twice its cash" not "high debt")
 - conclusion: Name investor type (growth, value, income, etc.)
 
-EXAMPLE:
+EXAMPLE for a made-up company. Copy its style, never its facts:
 {
-  "executiveSummary": "Apple is a premium consumer tech platform trading at 28x earnings, fairly valued given 8% revenue growth and exceptional 25% FCF margins. Services growth (15% of revenue, growing 12%) provides recurring revenue stability.",
-  "businessOverview": "Consumer electronics and services ecosystem. iPhone drives 52% of revenue but declining; Services (App Store, iCloud, Apple TV+) growing to offset. Dominant in premium segment with 90%+ customer retention.",
-  "keySegments": ["iPhone: 52% revenue, flat YoY but ASP rising 5%", "Services: 22% revenue, +12% YoY, 70% margins", "Wearables: 10% revenue, +8% on Vision Pro potential"],
-  "competitivePosition": "Unmatched ecosystem lock-in with 1.2B active devices. App Store takes 30% cut, faces regulatory pressure. Premium pricing power intact - iPhone ASP up despite market decline.",
-  "financialHighlights": "Revenue $383B (+2% YoY), operating margin 30%, FCF $99B. Net cash position despite $100B+ annual buybacks. Conservative balance sheet supports dividend growth.",
-  "catalysts": ["iPhone 16 launch Sep 2024 - AI features could drive upgrade cycle", "Vision Pro enterprise adoption Q2 2024", "India manufacturing expansion - margin tailwind"],
-  "risks": ["China revenue 19% - geopolitical tension could disrupt $72B", "Services antitrust: EU DMA could cut App Store fees 20%", "Innovation concerns: no new category since Watch (2015)"],
-  "bullCase": "AI integration drives iPhone supercycle, Services hits 30% of revenue by 2026. Multiple expands to 32x on recurring revenue re-rating. Target: $220.",
-  "bearCase": "China deteriorates, iPhone growth stays flat, Services faces regulatory cuts. Multiple compresses to 22x. Target: $160.",
-  "conclusion": "Hold for quality-focused investors seeking stability. Not for growth investors - better opportunities exist. Dividend investors get 0.5% yield with 5% annual growth."
+  "executiveSummary": "Acme Tools trades at 19x earnings, fairly valued given 8% revenue growth and a 21% net margin. $1.20B of free cash flow on $6.00B revenue is the main strength.",
+  "businessOverview": "Makes power tools and sells them through retailers and its own stores. Repeat purchases of blades and batteries support steady sales.",
+  "keySegments": ["Power tools: drills and saws for tradespeople", "Consumables: blades and batteries bought repeatedly", "Services: repair and rental"],
+  "competitivePosition": "Tools and batteries that only fit each other make switching costly. A 48% gross margin points to pricing power.",
+  "financialHighlights": "Revenue $6.00B (+8%), operating margin 27%, free cash flow $1.20B. Cash of $2.10B covers debt of $1.40B.",
+  "catalysts": ["Next earnings Feb 4: four straight beats of 2% to 6%", "Analyst target $118 is 12% above the price", "Revenue growth of 8% supports a higher target"],
+  "risks": ["19x earnings leaves little room if 8% growth slows", "Debt of $1.40B needs refinancing if cash flow weakens", "Price is 4% below its 52-week high after a strong run"],
+  "bullCase": "Growth holds at 8% and margins stay near 27%, taking the shares to the $118 analyst target.",
+  "bearCase": "Growth slows and the shares fall back towards their 52-week low of $81.",
+  "conclusion": "Buy for value investors who want steady cash flow. Growth investors will find 8% too slow."
 }
 
 ${buildOutputSection()}`;

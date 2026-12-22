@@ -6,11 +6,15 @@
 import { complete } from '../ai/client.js';
 import { extractJson } from '../ai/json.js';
 import { buildWhyPrompt } from '../ai/promptLibrary.js';
+import { AIProviderError } from '../ai/errors.js';
+import { formatLargeMoney, formatMoney, formatPercentValue } from '../utils/format.js';
 import { getCompanyProfile, getNewsFeed, type NewsArticle } from './market.js';
 
 export interface WhyExplanation {
   symbol: string;
   price: number;
+  /** Currency of the price; GBp means pence */
+  currency: string;
   changePercent: number;
   headline: string;
   explanation: string;
@@ -39,8 +43,8 @@ function isWhyResponse(obj: unknown): obj is WhyResponse {
 export async function explainMovement(symbol: string): Promise<WhyExplanation | null> {
   const upperSymbol = symbol.toUpperCase();
 
-  // Fetch profile and news in parallel
-  const [profile, news] = await Promise.all([getCompanyProfile(upperSymbol), getNewsFeed([upperSymbol])]);
+  // News helps to explain a move, but isn't needed
+  const [profile, news] = await Promise.all([getCompanyProfile(upperSymbol), getNewsFeed([upperSymbol]).catch(() => [])]);
 
   if (!profile) return null;
 
@@ -49,10 +53,10 @@ export async function explainMovement(symbol: string): Promise<WhyExplanation | 
   const newsContext = recentNews.map((n: NewsArticle) => `- ${n.title} (${n.publisher})`).join('\n');
 
   // Format stock data for prompt
-  const stockData = `- Current price: $${profile.price.toFixed(2)}
+  const stockData = `- Current price: ${formatMoney(profile.price, profile.currency)}
 - Sector: ${profile.sector}
-- Market Cap: $${((profile.marketCap ?? 0) / 1e9).toFixed(1)}B
-- YTD Return: ${profile.ytdReturn !== null ? `${profile.ytdReturn >= 0 ? '+' : ''}${profile.ytdReturn.toFixed(1)}%` : 'N/A'}`;
+- Market Cap: ${formatLargeMoney(profile.marketCap, profile.currency)}
+- YTD Return: ${formatPercentValue(profile.ytdReturn)}`;
 
   const prompt = buildWhyPrompt(
     profile.symbol,
@@ -71,14 +75,13 @@ export async function explainMovement(symbol: string): Promise<WhyExplanation | 
     'quick'
   );
 
-  if (!response.content) return null;
-
-  const result = extractJson<WhyResponse>(response.content, isWhyResponse);
-  if (!result.success || !result.data) return null;
+  const result = extractJson<WhyResponse>(response.content ?? '', isWhyResponse);
+  if (!result.success || !result.data) throw new AIProviderError("The AI's answer couldn't be read. Try again.");
 
   return {
     symbol: upperSymbol,
     price: profile.price,
+    currency: profile.currency,
     changePercent: profile.changePercent,
     headline: result.data.headline,
     explanation: result.data.explanation,

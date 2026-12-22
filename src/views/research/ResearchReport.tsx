@@ -8,22 +8,14 @@
 import React from 'react';
 import { Box as InkBox, Text } from 'ink';
 import type { ResearchReport } from '../../services/research.js';
+import { WrappedText } from '../../components/output/WrappedText.js';
 import { Panel, PanelRow, Section } from '../../components/core/Panel/index.js';
 import { palette, semantic } from '../../design/tokens.js';
 import { symbols } from '../../design/symbols.js';
-import { formatCurrency, formatPercent } from '../../utils/format.js';
+import { formatLargeMoney, formatMoney, formatPercent, formatPercentValue, majorCurrency } from '../../utils/format.js';
 
 export interface ResearchReportProps {
   report: ResearchReport;
-}
-
-// Format large numbers
-function formatLargeNumber(num: number | null): string {
-  if (num === null) return 'N/A';
-  if (num >= 1e12) return `$${(num / 1e12).toFixed(1)}T`;
-  if (num >= 1e9) return `$${(num / 1e9).toFixed(1)}B`;
-  if (num >= 1e6) return `$${(num / 1e6).toFixed(1)}M`;
-  return `$${num.toLocaleString()}`;
 }
 
 // Metric row component
@@ -33,12 +25,12 @@ function MetricRow({ label, value, valueColor }: {
   valueColor?: string;
 }): React.ReactElement {
   return (
-    <PanelRow>
+    <>
       <InkBox width={18}>
         <Text color={palette.textTertiary}>{label}</Text>
       </InkBox>
       <Text color={valueColor ?? palette.text}>{value}</Text>
-    </PanelRow>
+    </>
   );
 }
 
@@ -48,7 +40,7 @@ function BulletPoint({ text, color }: { text: string; color?: string }): React.R
     <PanelRow>
       <Text color={color ?? palette.text}>{symbols.bullet} </Text>
       <InkBox width={70}>
-        <Text color={color ?? palette.text} wrap="wrap">{text}</Text>
+        <WrappedText color={color ?? palette.text} text={text} />
       </InkBox>
     </PanelRow>
   );
@@ -57,6 +49,7 @@ function BulletPoint({ text, color }: { text: string; color?: string }): React.R
 export function ResearchReportView({ report }: ResearchReportProps): React.ReactElement {
   const profile = report.data.profile;
   const isUp = profile.changePercent >= 0;
+  const formatPrice = (value: number | null): string => value === null ? 'N/A' : formatMoney(value, profile.currency);
 
   return (
     <Panel width={78} title={report.symbol}>
@@ -77,15 +70,15 @@ export function ResearchReportView({ report }: ResearchReportProps): React.React
       {/* Current Price */}
       <Section>
         <PanelRow>
-          <Text bold color={palette.text}>{formatCurrency(profile.price)}</Text>
+          <Text bold color={palette.text}>{formatPrice(profile.price)}</Text>
           <Text>  </Text>
           <Text color={isUp ? semantic.positive : semantic.negative}>
-            {isUp ? symbols.arrowUp : symbols.arrowDown} {formatCurrency(profile.change)} ({formatPercent(profile.changePercent)})
+            {isUp ? symbols.arrowUp : symbols.arrowDown} {formatPrice(profile.change)} ({formatPercent(profile.changePercent)})
           </Text>
         </PanelRow>
         <PanelRow>
           <Text color={palette.textTertiary}>Mkt Cap: </Text>
-          <Text color={palette.text}>{formatLargeNumber(profile.marketCap)}</Text>
+          <Text color={palette.text}>{formatLargeMoney(profile.marketCap, profile.currency)}</Text>
           <Text color={palette.textTertiary}>  P/E: </Text>
           <Text color={palette.text}>{profile.peRatio?.toFixed(1) ?? 'N/A'}</Text>
           <Text color={palette.textTertiary}>  Sector: </Text>
@@ -97,7 +90,7 @@ export function ResearchReportView({ report }: ResearchReportProps): React.React
       <Section title="Executive Summary">
         <PanelRow>
           <InkBox width={72}>
-            <Text color={palette.text} wrap="wrap">{report.executiveSummary}</Text>
+            <WrappedText color={palette.text} text={report.executiveSummary} />
           </InkBox>
         </PanelRow>
       </Section>
@@ -106,7 +99,7 @@ export function ResearchReportView({ report }: ResearchReportProps): React.React
       <Section title="Business Overview">
         <PanelRow>
           <InkBox width={72}>
-            <Text color={palette.text} wrap="wrap">{report.businessOverview}</Text>
+            <WrappedText color={palette.text} text={report.businessOverview} />
           </InkBox>
         </PanelRow>
       </Section>
@@ -124,7 +117,7 @@ export function ResearchReportView({ report }: ResearchReportProps): React.React
       <Section title="Competitive Position">
         <PanelRow>
           <InkBox width={72}>
-            <Text color={palette.text} wrap="wrap">{report.competitivePosition}</Text>
+            <WrappedText color={palette.text} text={report.competitivePosition} />
           </InkBox>
         </PanelRow>
       </Section>
@@ -133,18 +126,18 @@ export function ResearchReportView({ report }: ResearchReportProps): React.React
       <Section title="Financial Highlights">
         <PanelRow>
           <InkBox width={36}>
-            <MetricRow label="Revenue (TTM)" value={formatLargeNumber(profile.revenue)} />
+            <MetricRow label="Revenue (TTM)" value={formatLargeMoney(profile.revenue, profile.financialCurrency)} />
           </InkBox>
           <InkBox width={36}>
-            <MetricRow label="EPS" value={profile.eps ? `$${profile.eps.toFixed(2)}` : 'N/A'} />
+            <MetricRow label="EPS" value={profile.eps === null ? 'N/A' : formatMoney(profile.eps, majorCurrency(profile.currency))} />
           </InkBox>
         </PanelRow>
         <PanelRow>
           <InkBox width={36}>
             <MetricRow
               label="Revenue Growth"
-              value={profile.revenueGrowth ? `${(profile.revenueGrowth * 100).toFixed(1)}%` : 'N/A'}
-              valueColor={profile.revenueGrowth && profile.revenueGrowth > 0 ? semantic.positive : semantic.negative}
+              value={formatPercentValue(profile.revenueGrowth)}
+              valueColor={profile.revenueGrowth === null ? palette.text : profile.revenueGrowth >= 0 ? semantic.positive : semantic.negative}
             />
           </InkBox>
           <InkBox width={36}>
@@ -153,7 +146,7 @@ export function ResearchReportView({ report }: ResearchReportProps): React.React
         </PanelRow>
         <PanelRow>
           <InkBox width={36}>
-            <MetricRow label="Gross Margin" value={profile.grossMargin ? `${(profile.grossMargin * 100).toFixed(1)}%` : 'N/A'} />
+            <MetricRow label="Gross Margin" value={formatPercentValue(profile.grossMargin, false)} />
           </InkBox>
           <InkBox width={36}>
             <MetricRow label="Forward P/E" value={profile.forwardPE?.toFixed(1) ?? 'N/A'} />
@@ -161,15 +154,15 @@ export function ResearchReportView({ report }: ResearchReportProps): React.React
         </PanelRow>
         <PanelRow>
           <InkBox width={36}>
-            <MetricRow label="Operating Margin" value={profile.operatingMargin ? `${(profile.operatingMargin * 100).toFixed(1)}%` : 'N/A'} />
+            <MetricRow label="Operating Margin" value={formatPercentValue(profile.operatingMargin, false)} />
           </InkBox>
           <InkBox width={36}>
-            <MetricRow label="Free Cash Flow" value={formatLargeNumber(profile.freeCashFlow)} />
+            <MetricRow label="Free Cash Flow" value={formatLargeMoney(profile.freeCashFlow, profile.financialCurrency)} />
           </InkBox>
         </PanelRow>
         <PanelRow>
           <InkBox width={72}>
-            <Text color={palette.textSecondary} wrap="wrap">{report.financialHighlights}</Text>
+            <WrappedText color={palette.textSecondary} text={report.financialHighlights} />
           </InkBox>
         </PanelRow>
       </Section>
@@ -195,28 +188,24 @@ export function ResearchReportView({ report }: ResearchReportProps): React.React
       {/* Bull/Bear Case */}
       <Section title="Investment Cases">
         <PanelRow>
-          <Text bold color={semantic.positive}>{symbols.arrowUp} Bull Case: </Text>
-          <InkBox width={60}>
-            <Text color={palette.text} wrap="wrap">{report.bullCase}</Text>
-          </InkBox>
+          <InkBox flexShrink={0}><Text bold color={semantic.positive}>{symbols.arrowUp} Bull Case: </Text></InkBox>
+          <WrappedText text={report.bullCase} />
         </PanelRow>
         <PanelRow><Text> </Text></PanelRow>
         <PanelRow>
-          <Text bold color={semantic.negative}>{symbols.arrowDown} Bear Case: </Text>
-          <InkBox width={60}>
-            <Text color={palette.text} wrap="wrap">{report.bearCase}</Text>
-          </InkBox>
+          <InkBox flexShrink={0}><Text bold color={semantic.negative}>{symbols.arrowDown} Bear Case: </Text></InkBox>
+          <WrappedText text={report.bearCase} />
         </PanelRow>
       </Section>
 
       {/* Analyst Targets */}
-      {profile.targetPrice && (
+      {profile.targetPrice !== null && (
         <Section title="Analyst Consensus">
           <PanelRow>
             <InkBox width={18}>
               <Text color={palette.textTertiary}>Target Price</Text>
             </InkBox>
-            <Text color={palette.accent}>${profile.targetPrice.toFixed(2)}</Text>
+            <Text color={palette.accent}>{formatPrice(profile.targetPrice)}</Text>
             <Text color={palette.textTertiary}>  (</Text>
             <Text color={profile.targetPrice > profile.price ? semantic.positive : semantic.negative}>
               {profile.targetPrice > profile.price ? '+' : ''}{(((profile.targetPrice - profile.price) / profile.price) * 100).toFixed(1)}%
@@ -228,15 +217,15 @@ export function ResearchReportView({ report }: ResearchReportProps): React.React
               <Text color={palette.textTertiary}>Range</Text>
             </InkBox>
             <Text color={palette.text}>
-              ${profile.targetLow?.toFixed(2) ?? 'N/A'} - ${profile.targetHigh?.toFixed(2) ?? 'N/A'}
+              {formatPrice(profile.targetLow)} - {formatPrice(profile.targetHigh)}
             </Text>
           </PanelRow>
           <PanelRow>
             <InkBox width={18}>
               <Text color={palette.textTertiary}>Rating</Text>
             </InkBox>
-            <Text color={palette.accent}>{profile.recommendationKey?.toUpperCase() ?? 'N/A'}</Text>
-            {profile.numberOfAnalysts && (
+            <Text color={palette.accent}>{profile.recommendationKey?.replace('_', ' ').toUpperCase() ?? 'N/A'}</Text>
+            {profile.numberOfAnalysts !== null && (
               <Text color={palette.textTertiary}> ({profile.numberOfAnalysts} analysts)</Text>
             )}
           </PanelRow>
@@ -247,7 +236,7 @@ export function ResearchReportView({ report }: ResearchReportProps): React.React
       <Section title="Conclusion">
         <PanelRow>
           <InkBox width={72}>
-            <Text color={palette.text} wrap="wrap">{report.conclusion}</Text>
+            <WrappedText color={palette.text} text={report.conclusion} />
           </InkBox>
         </PanelRow>
       </Section>

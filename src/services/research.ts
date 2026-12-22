@@ -1,14 +1,11 @@
-import YahooFinance from 'yahoo-finance2';
+import { nullIfUnknownSymbol } from './market/client.js';
+import { getQuoteSummary } from './market/quoteSummary.js';
 import { complete } from '../ai/client.js';
 import { extractJson } from '../ai/json.js';
 import { buildResearchPrompt } from '../ai/promptLibrary.js';
+import { AIProviderError } from '../ai/errors.js';
+import { formatLargeMoney, formatMoney, formatPercentValue, formatRatio, majorCurrency } from '../utils/format.js';
 import { getCompanyProfile, type CompanyProfile } from './market.js';
-
-// Initialize Yahoo Finance client
-const yahooFinance = new YahooFinance({
-  suppressNotices: ['yahooSurvey'],
-  versionCheck: false,
-});
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Extended Data Types
@@ -21,6 +18,7 @@ export interface EarningsEvent {
   epsActual: number | null;
   revenueEstimate: number | null;
   revenueActual: number | null;
+  /** In percent */
   surprise: number | null;
 }
 
@@ -121,18 +119,16 @@ export async function getExtendedCompanyData(symbol: string): Promise<ExtendedCo
     if (!profile) return null;
 
     // Fetch extended data
-    const result = await yahooFinance.quoteSummary(symbol, {
-      modules: [
-        'earningsHistory',
-        'earningsTrend',
-        'recommendationTrend',
-        'upgradeDowngradeHistory',
-        'insiderHolders',
-        'institutionOwnership',
-        'majorHoldersBreakdown',
-        'calendarEvents',
-      ],
-    });
+    const result = await getQuoteSummary(symbol, [
+      'earningsHistory',
+      'earningsTrend',
+      'recommendationTrend',
+      'upgradeDowngradeHistory',
+      'insiderHolders',
+      'institutionOwnership',
+      'majorHoldersBreakdown',
+      'calendarEvents',
+    ]);
 
     // Parse earnings history
     const earningsHistory: EarningsEvent[] = [];
@@ -145,7 +141,7 @@ export async function getExtendedCompanyData(symbol: string): Promise<ExtendedCo
           epsActual: e.epsActual ?? null,
           revenueEstimate: null,
           revenueActual: null,
-          surprise: e.surprisePercent ?? null,
+          surprise: e.surprisePercent != null ? e.surprisePercent * 100 : null, // Yahoo sends a fraction
         });
       }
     }
@@ -171,7 +167,7 @@ export async function getExtendedCompanyData(symbol: string): Promise<ExtendedCo
       const recent = result.upgradeDowngradeHistory.history.slice(0, 5);
       for (const u of recent) {
         recentUpgrades.push({
-          date: typeof u.epochGradeDate === 'number' ? new Date(u.epochGradeDate * 1000) : new Date(),
+          date: new Date(u.epochGradeDate),
           firm: u.firm ?? 'Unknown',
           toGrade: u.toGrade ?? 'N/A',
           fromGrade: u.fromGrade ?? 'N/A',
@@ -217,8 +213,8 @@ export async function getExtendedCompanyData(symbol: string): Promise<ExtendedCo
       institutionalOwnership,
       insiderOwnership,
     };
-  } catch {
-    return null;
+  } catch (error) {
+    return nullIfUnknownSymbol(error);
   }
 }
 
@@ -229,36 +225,44 @@ export async function getExtendedCompanyData(symbol: string): Promise<ExtendedCo
 function formatDataForPrompt(data: ExtendedCompanyData): string {
   const p = data.profile;
 
+  const price = (value: number | null): string => (value !== null ? formatMoney(value, p.currency) : 'N/A');
+  const total = (value: number | null): string => formatLargeMoney(value, p.financialCurrency);
+  const percent = (value: number | null): string => formatPercentValue(value, false);
+
   const financials = `
-Revenue: ${p.revenue ? `$${(p.revenue / 1e9).toFixed(2)}B` : 'N/A'}
-Revenue Growth: ${p.revenueGrowth ? `${(p.revenueGrowth * 100).toFixed(1)}%` : 'N/A'}
-Gross Margin: ${p.grossMargin ? `${(p.grossMargin * 100).toFixed(1)}%` : 'N/A'}
-Operating Margin: ${p.operatingMargin ? `${(p.operatingMargin * 100).toFixed(1)}%` : 'N/A'}
-Net Margin: ${p.profitMargin ? `${(p.profitMargin * 100).toFixed(1)}%` : 'N/A'}
-EBITDA: ${p.ebitda ? `$${(p.ebitda / 1e9).toFixed(2)}B` : 'N/A'}
-EPS: ${p.eps ? `$${p.eps.toFixed(2)}` : 'N/A'}
+Revenue: ${total(p.revenue)}
+Revenue Growth: ${percent(p.revenueGrowth)}
+Gross Margin: ${percent(p.grossMargin)}
+Operating Margin: ${percent(p.operatingMargin)}
+Net Margin: ${percent(p.profitMargin)}
+EBITDA: ${total(p.ebitda)}
+Operating Cash Flow: ${total(p.operatingCashFlow)}
+Free Cash Flow: ${total(p.freeCashFlow)}
+EPS: ${p.eps !== null ? formatMoney(p.eps, majorCurrency(p.currency)) : 'N/A'}
 `;
 
   const valuation = `
-Market Cap: ${p.marketCap ? `$${(p.marketCap / 1e9).toFixed(2)}B` : 'N/A'}
-Enterprise Value: ${p.enterpriseValue ? `$${(p.enterpriseValue / 1e9).toFixed(2)}B` : 'N/A'}
-P/E Ratio: ${p.peRatio?.toFixed(2) ?? 'N/A'}
-Forward P/E: ${p.forwardPE?.toFixed(2) ?? 'N/A'}
-PEG Ratio: ${p.pegRatio?.toFixed(2) ?? 'N/A'}
-P/S Ratio: ${p.priceToSales?.toFixed(2) ?? 'N/A'}
-EV/EBITDA: ${p.evToEbitda?.toFixed(2) ?? 'N/A'}
+Market Cap: ${formatLargeMoney(p.marketCap, p.currency)}
+Enterprise Value: ${formatLargeMoney(p.enterpriseValue, p.currency)}
+P/E Ratio: ${formatRatio(p.peRatio)}
+Forward P/E: ${formatRatio(p.forwardPE)}
+PEG Ratio: ${formatRatio(p.pegRatio)}
+P/S Ratio: ${formatRatio(p.priceToSales)}
+EV/EBITDA: ${formatRatio(p.evToEbitda)}
 `;
 
   const balance = `
-Total Cash: ${p.totalCash ? `$${(p.totalCash / 1e9).toFixed(2)}B` : 'N/A'}
-Total Debt: ${p.totalDebt ? `$${(p.totalDebt / 1e9).toFixed(2)}B` : 'N/A'}
-Debt/Equity: ${p.debtToEquity?.toFixed(2) ?? 'N/A'}
-Current Ratio: ${p.currentRatio?.toFixed(2) ?? 'N/A'}
+Total Cash: ${total(p.totalCash)}
+Total Debt: ${total(p.totalDebt)}
+Debt/Equity: ${formatRatio(p.debtToEquity)}
+Current Ratio: ${formatRatio(p.currentRatio)}
+Dividend Yield: ${percent(p.dividendYield)}
+Payout Ratio: ${percent(p.payoutRatio)}
 `;
 
   const earnings = data.earningsHistory.length > 0
     ? data.earningsHistory.slice(0, 4).map(e =>
-        `${e.quarter}: EPS ${e.epsActual?.toFixed(2) ?? 'N/A'} vs est ${e.epsEstimate?.toFixed(2) ?? 'N/A'} (${e.surprise ? `${e.surprise > 0 ? '+' : ''}${e.surprise.toFixed(1)}%` : 'N/A'} surprise)`
+        `${e.quarter}: EPS ${e.epsActual?.toFixed(2) ?? 'N/A'} vs est ${e.epsEstimate?.toFixed(2) ?? 'N/A'} (${formatPercentValue(e.surprise)} surprise)`
       ).join('\n')
     : 'No earnings history available';
 
@@ -283,8 +287,8 @@ EMPLOYEES: ${p.employees?.toLocaleString() ?? 'N/A'}
 DESCRIPTION:
 ${p.description}
 
-CURRENT PRICE: $${p.price.toFixed(2)} (${p.changePercent >= 0 ? '+' : ''}${p.changePercent.toFixed(2)}% today)
-52-WEEK RANGE: $${p.low52w?.toFixed(2) ?? 'N/A'} - $${p.high52w?.toFixed(2) ?? 'N/A'}
+CURRENT PRICE: ${price(p.price)} (${formatPercentValue(p.changePercent)} today)
+52-WEEK RANGE: ${price(p.low52w)} - ${price(p.high52w)}
 
 FINANCIALS (TTM):
 ${financials}
@@ -302,7 +306,7 @@ NEXT EARNINGS DATE: ${nextEarnings}
 
 ANALYST RATINGS:
 ${analysts}
-Target Price: $${p.targetPrice?.toFixed(2) ?? 'N/A'} (Range: $${p.targetLow?.toFixed(2) ?? 'N/A'} - $${p.targetHigh?.toFixed(2) ?? 'N/A'})
+Target Price: ${price(p.targetPrice)} (Range: ${price(p.targetLow)} - ${price(p.targetHigh)})
 Recommendation: ${p.recommendationKey?.toUpperCase() ?? 'N/A'}
 
 RECENT ANALYST ACTIONS:
@@ -331,10 +335,8 @@ export async function generateResearchReport(symbol: string): Promise<ResearchRe
     'research'
   );
 
-  if (!response.content) return null;
-
-  const result = extractJson<ResearchReportResponse>(response.content, isResearchReportResponse);
-  if (!result.success || !result.data) return null;
+  const result = extractJson<ResearchReportResponse>(response.content ?? '', isResearchReportResponse);
+  if (!result.success || !result.data) throw new AIProviderError("The AI's answer couldn't be read. Try again.");
 
   return {
     symbol: data.profile.symbol,

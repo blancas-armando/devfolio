@@ -4,8 +4,11 @@
  */
 
 import { complete, isAIAvailable } from '../ai/client.js';
+import { usesOnlyChatGPT } from '../ai/config.js';
+import { explainMissingAnswer, SHORT_ANSWER_TIMEOUT_MS } from '../ai/errors.js';
 import { extractJson } from '../ai/json.js';
 import { buildQuickTakePrompt } from '../ai/promptLibrary.js';
+import { formatLargeMoney, formatMoney, formatPercentValue } from '../utils/format.js';
 import type { CompanyProfile } from './market.js';
 
 export interface QuickTake {
@@ -14,24 +17,30 @@ export interface QuickTake {
   keyPoint: string;
 }
 
+export type QuickTakeResult = {
+  quickTake: QuickTake | null;
+  /** Why there is no quick take, when one was expected */
+  aiError?: string;
+};
+
 function formatProfileForAI(profile: CompanyProfile): string {
   const lines: string[] = [
     `${profile.symbol} - ${profile.name}`,
     `Sector: ${profile.sector}, Industry: ${profile.industry}`,
-    `Price: $${profile.price.toFixed(2)} (${profile.changePercent >= 0 ? '+' : ''}${profile.changePercent.toFixed(2)}% today)`,
+    `Price: ${formatMoney(profile.price, profile.currency)} (${formatPercentValue(profile.changePercent)} today)`,
   ];
 
   if (profile.marketCap) {
-    lines.push(`Market Cap: $${(profile.marketCap / 1e9).toFixed(1)}B`);
+    lines.push(`Market Cap: ${formatLargeMoney(profile.marketCap, profile.currency)}`);
   }
   if (profile.peRatio) {
     lines.push(`P/E: ${profile.peRatio.toFixed(1)}, Forward P/E: ${profile.forwardPE?.toFixed(1) ?? 'N/A'}`);
   }
   if (profile.revenueGrowth !== null) {
-    lines.push(`Revenue Growth: ${(profile.revenueGrowth * 100).toFixed(1)}%`);
+    lines.push(`Revenue Growth: ${profile.revenueGrowth.toFixed(1)}%`);
   }
   if (profile.profitMargin !== null) {
-    lines.push(`Profit Margin: ${(profile.profitMargin * 100).toFixed(1)}%`);
+    lines.push(`Profit Margin: ${profile.profitMargin.toFixed(1)}%`);
   }
   if (profile.ytdReturn !== null) {
     lines.push(`YTD Return: ${profile.ytdReturn >= 0 ? '+' : ''}${profile.ytdReturn.toFixed(1)}%`);
@@ -39,7 +48,7 @@ function formatProfileForAI(profile: CompanyProfile): string {
   if (profile.targetPrice) {
     const upside = ((profile.targetPrice - profile.price) / profile.price) * 100;
     lines.push(
-      `Analyst Target: $${profile.targetPrice.toFixed(2)} (${upside >= 0 ? '+' : ''}${upside.toFixed(1)}% upside)`
+      `Analyst Target: ${formatMoney(profile.targetPrice, profile.currency)} (${upside >= 0 ? '+' : ''}${upside.toFixed(1)}% upside)`
     );
   }
   if (profile.recommendationKey) {
@@ -62,10 +71,9 @@ function isQuickTakeResponse(obj: unknown): obj is QuickTake {
   );
 }
 
-export async function getQuickTake(profile: CompanyProfile): Promise<QuickTake | null> {
-  if (!isAIAvailable()) {
-    return null;
-  }
+export async function getQuickTake(profile: CompanyProfile): Promise<QuickTakeResult> {
+  // Someone whose ChatGPT sign-in ended should hear about it, so ask anyway and show the error
+  if (!isAIAvailable() && !usesOnlyChatGPT()) return { quickTake: null };
 
   try {
     const data = formatProfileForAI(profile);
@@ -76,21 +84,20 @@ export async function getQuickTake(profile: CompanyProfile): Promise<QuickTake |
         messages: [{ role: 'user', content: prompt }],
         maxTokens: 150,
         temperature: 0.3,
+        signal: AbortSignal.timeout(SHORT_ANSWER_TIMEOUT_MS),
       },
       'quick'
     );
 
-    if (!response.content) return null;
+    const result = extractJson<QuickTake>(response.content ?? '', isQuickTakeResponse);
+    if (!result.success || !result.data) throw new Error("The answer isn't in the format asked for");
 
-    const result = extractJson<QuickTake>(response.content, isQuickTakeResponse);
-    if (!result.success || !result.data) return null;
-
+    const { sentiment, summary, keyPoint } = result.data;
+    return { quickTake: { sentiment, summary, keyPoint } };
+  } catch (error) {
     return {
-      sentiment: result.data.sentiment,
-      summary: result.data.summary,
-      keyPoint: result.data.keyPoint,
+      quickTake: null,
+      aiError: explainMissingAnswer(error),
     };
-  } catch {
-    return null;
   }
 }
