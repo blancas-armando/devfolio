@@ -1,11 +1,6 @@
-import YahooFinance from 'yahoo-finance2';
+import { nullIfUnknownSymbol, yahooFinance } from './market/client.js';
+import { getQuoteSummary } from './market/quoteSummary.js';
 import { CACHE_TTL } from '../constants/index.js';
-
-// Initialize Yahoo Finance client
-const yahooFinance = new YahooFinance({
-  suppressNotices: ['yahooSurvey'],
-  versionCheck: false,
-});
 
 // Simple in-memory cache
 const cache = new Map<string, { data: unknown; expires: number }>();
@@ -36,7 +31,7 @@ export interface ScreenerResult {
   marketCap: number | null;
   peRatio: number | null;
   volume: number | null;
-  dividendYield: number | null;  // For income investors
+  dividendYield: number | null;  // 0.028 means 2.8%, from the dividends expected this year
   sector: string | null;
 }
 
@@ -104,9 +99,9 @@ const SCREENER_MAP: Record<ScreenerPreset, ScreenerConfig> = {
     description: 'Growth stocks at reasonable valuations',
   },
   dividend: {
-    scrId: 'undervalued_large_caps',
+    etfSymbol: 'SCHD',
     title: 'Dividend Stocks',
-    description: 'Quality dividend-paying stocks',
+    description: 'Quality dividend stocks (SCHD holdings)',
   },
   // Sector-based screens using ETF top holdings
   tech: {
@@ -166,9 +161,11 @@ export async function runScreener(
       const response = await yahooFinance.screener({
         scrIds: config.scrId as PredefinedScreener,
         count,
-      });
+        // Yahoo adds fields faster than the library learns them, and the ones used here are stable
+      }, undefined, { validateResult: false });
 
-      results = response.quotes.map((q) => ({
+      const { quotes } = response as { quotes: Awaited<ReturnType<typeof yahooFinance.quote>>[] };
+      results = quotes.map((q) => ({
         symbol: q.symbol || '',
         name: q.shortName || q.longName || '',
         price: q.regularMarketPrice || 0,
@@ -176,7 +173,7 @@ export async function runScreener(
         marketCap: q.marketCap || null,
         peRatio: q.trailingPE || null,
         volume: q.regularMarketVolume || null,
-        dividendYield: q.trailingAnnualDividendYield || null,
+        dividendYield: q.dividendYield ? q.dividendYield / 100 : null,
         sector: null,
       }));
     } else if (config.etfSymbol) {
@@ -196,53 +193,47 @@ export async function runScreener(
 
     setCache(cacheKey, screenerResponse, CACHE_TTL.quote);
     return screenerResponse;
-  } catch {
-    return null;
+  } catch (error) {
+    return nullIfUnknownSymbol(error);
   }
 }
 
 // Helper function to get top stocks from a sector ETF
 async function getSectorStocks(etfSymbol: string, count: number): Promise<ScreenerResult[]> {
-  try {
-    // Get ETF holdings
-    const etfData = await yahooFinance.quoteSummary(etfSymbol, {
-      modules: ['topHoldings'],
-    });
+  // Get ETF holdings
+  const etfData = await getQuoteSummary(etfSymbol, ['topHoldings']);
 
-    const holdings = etfData.topHoldings?.holdings ?? [];
-    if (holdings.length === 0) return [];
+  const holdings = etfData.topHoldings?.holdings ?? [];
+  if (holdings.length === 0) return [];
 
-    // Get symbols of top holdings
-    const symbols = holdings
-      .slice(0, count)
-      .map(h => h.symbol)
-      .filter((s): s is string => !!s && s.length > 0);
+  // Get symbols of top holdings
+  const symbols = holdings
+    .slice(0, count)
+    .map(h => h.symbol)
+    .filter((s): s is string => !!s && s.length > 0);
 
-    if (symbols.length === 0) return [];
+  if (symbols.length === 0) return [];
 
-    // Fetch quotes for holdings
-    const quotes = await yahooFinance.quote(symbols);
-    const quotesArray = Array.isArray(quotes) ? quotes : [quotes];
+  // Fetch quotes for holdings
+  const quotes = await yahooFinance.quote(symbols);
+  const quotesArray = Array.isArray(quotes) ? quotes : [quotes];
 
-    // Map to screener results, sorted by market cap
-    const results: ScreenerResult[] = quotesArray
-      .map(q => ({
-        symbol: q.symbol || '',
-        name: q.shortName || q.longName || '',
-        price: q.regularMarketPrice || 0,
-        changePercent: q.regularMarketChangePercent || 0,
-        marketCap: q.marketCap || null,
-        peRatio: q.trailingPE || null,
-        volume: q.regularMarketVolume || null,
-        dividendYield: q.trailingAnnualDividendYield || null,
-        sector: null,
-      }))
-      .sort((a, b) => (b.marketCap || 0) - (a.marketCap || 0));
+  // Map to screener results, sorted by market cap
+  const results: ScreenerResult[] = quotesArray
+    .map(q => ({
+      symbol: q.symbol || '',
+      name: q.shortName || q.longName || '',
+      price: q.regularMarketPrice || 0,
+      changePercent: q.regularMarketChangePercent || 0,
+      marketCap: q.marketCap || null,
+      peRatio: q.trailingPE || null,
+      volume: q.regularMarketVolume || null,
+      dividendYield: q.dividendYield ? q.dividendYield / 100 : null,
+      sector: null,
+    }))
+    .sort((a, b) => (b.marketCap || 0) - (a.marketCap || 0));
 
-    return results;
-  } catch {
-    return [];
-  }
+  return results;
 }
 
 export function getAvailablePresets(): { id: ScreenerPreset; title: string; description: string }[] {
@@ -261,6 +252,8 @@ export interface RelatedStock {
   symbol: string;
   name: string;
   price: number;
+  /** GBp means pence */
+  currency: string;
   changePercent: number;
   marketCap: number | null;
   peRatio: number | null;
@@ -285,15 +278,17 @@ export async function getRelatedStocks(symbol: string): Promise<RelatedStock[]> 
     const quotes = await yahooFinance.quote(symbols);
     const quotesArray = Array.isArray(quotes) ? quotes : [quotes];
 
-    const related: RelatedStock[] = recommendations.recommendedSymbols.map(rec => {
+    const related: RelatedStock[] = recommendations.recommendedSymbols.flatMap(rec => {
       const quote = quotesArray.find(q => q.symbol === rec.symbol);
+      if (!quote?.regularMarketPrice) return [];
       return {
         symbol: rec.symbol,
-        name: quote?.shortName || quote?.longName || rec.symbol,
-        price: quote?.regularMarketPrice || 0,
-        changePercent: quote?.regularMarketChangePercent || 0,
-        marketCap: quote?.marketCap || null,
-        peRatio: quote?.trailingPE || null,
+        name: quote.shortName || quote.longName || rec.symbol,
+        price: quote.regularMarketPrice,
+        currency: quote.currency ?? 'USD',
+        changePercent: quote.regularMarketChangePercent || 0,
+        marketCap: quote.marketCap || null,
+        peRatio: quote.trailingPE || null,
         score: rec.score,
       };
     });
