@@ -17,13 +17,13 @@ async function isUnknown(name: string): Promise<boolean> {
 }
 
 /** "No symbol TESLA. Did you mean TSLA (Tesla, Inc.)?", with the command to type instead */
-export async function createUnknownSymbolBlock(name: string, command: string): Promise<ErrorOutputBlock> {
+export async function createUnknownSymbolBlock(name: string, command: string, ending = ''): Promise<ErrorOutputBlock> {
   const problem = `No symbol ${name.toUpperCase()}`;
   const matches = await searchSymbol(name);
   if (matches.length === 0) return createErrorBlock(problem, ['Use the ticker symbol, like NFLX for Netflix']);
 
   const companies = matches.map(match => `${match.symbol} (${match.name})`).join(' or ');
-  return createErrorBlock(`${problem}. Did you mean ${companies}?`, undefined, matches.map(({ symbol }) => `${command} ${symbol}`));
+  return createErrorBlock(`${problem}. Did you mean ${companies}?`, undefined, matches.map(({ symbol }) => `${command} ${symbol}${ending}`));
 }
 
 /** For a command that found nothing: the symbol is wrong, or it exists but has no such data */

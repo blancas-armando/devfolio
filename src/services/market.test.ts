@@ -191,11 +191,11 @@ describe('company numbers', () => {
       price: { regularMarketPrice: 55, currency: 'USD', regularMarketTime: new Date('2026-12-18T21:00:00Z') },
       summaryProfile: { sector: 'Financial Services', industry: 'Banks - Diversified' },
       summaryDetail: { priceToSalesTrailing12Months: 3.5 },
-      financialData: { financialCurrency: 'USD', totalRevenue: 115, revenueGrowth: 0.1, profitMargins: 0.3 },
+      financialData: { financialCurrency: 'USD', totalRevenue: 115, revenueGrowth: 0.1, profitMargins: 0.3, returnOnEquity: 0.17 },
     };
     yahooCompany(bank);
     expect(await getCompanyProfile('BAC')).toMatchObject({
-      revenue: null, revenueGrowth: null, profitMargin: null, priceToSales: null, asOfDate: new Date('2026-12-18T21:00:00Z'),
+      revenue: null, revenueGrowth: null, profitMargin: null, priceToSales: null, returnOnEquity: 17, asOfDate: new Date('2026-12-18T21:00:00Z'),
     });
 
     clearCache();

@@ -13,6 +13,7 @@ const LOOKUPS: Partial<Record<ToolName, string>> = {
   show_portfolio: 'your portfolio',
   lookup_stock: 'figures',
   compare_stocks: 'figures',
+  get_comps: 'similar companies',
   lookup_etf: 'fund profile',
   compare_etfs: 'fund profiles',
   get_news: 'news',

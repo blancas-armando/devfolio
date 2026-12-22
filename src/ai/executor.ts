@@ -5,6 +5,8 @@ import { getWatchlist, addToWatchlist, removeFromWatchlist } from '../db/watchli
 import { addHolding, sellShares, sharesOwned } from '../db/portfolio.js';
 import { describePortfolio } from './describePortfolio.js';
 import { getCompanyProfile, getQuote, getNewsFeed, compareStocks, getEventsCalendar, getMarketOverview, findUnknownSymbols } from '../services/market.js';
+import { getComps } from '../services/comps.js';
+import { describeComps } from '../services/compsTable.js';
 import { getOptionsOverview } from '../services/options.js';
 import { getCryptoQuote } from '../services/crypto.js';
 import { getETFProfile, compareETFs } from '../services/etf.js';
@@ -226,6 +228,15 @@ async function runTool(
         name,
         result: { symbols: etfs.map(e => e.symbol), etfs: etfs.map(e => compact(e, PRICE_LISTS)) },
         display: 'etf-compare',
+      };
+    }
+
+    case 'get_comps': {
+      const { symbol, peers } = validatedArgs as ToolArgs<'get_comps'>;
+      const comps = await getComps(symbol, peers ?? []);
+      return {
+        name,
+        result: comps?.peers.length ? describeComps(comps) : { error: `Found no similar companies for ${symbol}` },
       };
     }
 

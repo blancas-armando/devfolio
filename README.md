@@ -27,7 +27,7 @@
 
 ## Install
 
-You need [Node.js](https://nodejs.org) 20 or newer.
+You need [Node.js](https://nodejs.org) 22 or newer.
 
 ```bash
 npm install -g devfolio-cli
@@ -274,7 +274,7 @@ Type `help` in DevFolio for the everyday commands, or `help all` for every one.
 
 | Layer | Technology |
 |-------|------------|
-| **Runtime** | Node.js 20+ |
+| **Runtime** | Node.js 22+ |
 | **Language** | TypeScript 5.7 |
 | **UI Framework** | React 18 + Ink 5 (terminal rendering) |
 | **Market Data** | yahoo-finance2, CoinGecko |
