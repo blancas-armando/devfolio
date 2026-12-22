@@ -45,9 +45,14 @@ export function findSimilarCommands(
   const lowerInput = input.toLowerCase();
   const matches: Array<{ command: string; distance: number }> = [];
 
+  // Two changes turn any three-letter word into another, so short words allow only one
+  const allowed = Math.min(maxDistance, lowerInput.length > 3 ? 2 : 1);
+
   for (const cmd of commands) {
+    // One and two-letter shortcuts are close to everything, so they're never a useful guess
+    if (cmd.length < 3) continue;
     const distance = levenshteinDistance(lowerInput, cmd.toLowerCase());
-    if (distance <= maxDistance) {
+    if (distance <= allowed) {
       matches.push({ command: cmd, distance });
     }
   }
@@ -121,11 +126,12 @@ export const KNOWN_COMMANDS = [
   'read',
   // Stocks
   'stock', 's',
-  'research', 'r',
+  'research', 'report', 'r',
   'earnings', 'e',
-  'financials', 'fin',
+  'financials', 'statements', 'fin',
   'history', 'hist',
   'why',
+  'cs',
   // ETFs
   'etf',
   'compare',
@@ -137,7 +143,7 @@ export const KNOWN_COMMANDS = [
   'portfolio', 'p',
   'add',
   'remove', 'rm',
-  'groups',
+  'groups', 'group',
   // Other
   'preferences', 'prefs',
   'recall',
@@ -149,7 +155,6 @@ export const KNOWN_COMMANDS = [
   'quit', 'q', 'exit',
   'live',
   'alerts', 'alert',
-  'webhook',
   'config',
   'stats',
   'crypto', 'c',

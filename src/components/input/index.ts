@@ -6,18 +6,10 @@
  */
 
 // Hooks
-export {
-  useTabCompletion,
-  useHistory,
-  useInputHandling,
-  COMMANDS,
-  SCREEN_PRESETS,
-  POPULAR_SYMBOLS,
-  type UseTabCompletionOptions,
-  type UseTabCompletionResult,
-  type UseHistoryResult,
-  type UseInputHandlingResult,
-} from './hooks.js';
+export { useHistory, type UseHistoryResult } from './hooks.js';
+
+// Completions
+export { getCompletions, POPULAR_SYMBOLS, SCREEN_PRESETS } from './completions.js';
 
 // Tab completion components
 export {
@@ -40,9 +32,4 @@ export {
 } from './InputBox.js';
 
 // Command input
-export {
-  CommandInput,
-  SimpleInput,
-  type CommandInputProps,
-  type SimpleInputProps,
-} from './CommandInput.js';
+export { CommandInput, type CommandInputProps } from './CommandInput.js';

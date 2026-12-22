@@ -5,22 +5,19 @@
  * tab completion, and history navigation.
  */
 
-import React, { useState, useCallback, useMemo } from 'react';
-import { Box as InkBox, Text, useInput } from 'ink';
-import TextInput from 'ink-text-input';
-import { InputBox, InputArea } from './InputBox.js';
-import { TabCompleter, InlineCompletion } from './TabCompleter.js';
-import { useTabCompletion, useHistory } from './hooks.js';
+import React, { useMemo, useRef, useState } from 'react';
+import { Box as InkBox, Text, useInput, useStdin } from 'ink';
+import { InputArea, type BoxWidth } from './InputBox.js';
+import { TabCompleter } from './TabCompleter.js';
+import { getCompletions } from './completions.js';
+import { editLine, lineOf, type Line } from './editLine.js';
+import { loadWatchlist, useHistory } from './hooks.js';
 import { KeyHintGroup, keyHintPresets } from '../core/KeyHint.js';
-
 import { palette } from '../../design/tokens.js';
 
 // Stable hint arrays to prevent rerenders
-const DEFAULT_HINTS = [keyHintPresets.submit, keyHintPresets.tab];
-const EMPTY_COMPLETIONS: string[] = [];
-
-// Check if we're in a TTY environment that supports raw mode
-const isTTY = process.stdin.isTTY ?? false;
+const DEFAULT_HINTS = [keyHintPresets.submit, keyHintPresets.tab, keyHintPresets.help];
+const CANCEL_HINTS = [keyHintPresets.cancel];
 
 export interface CommandInputProps {
   /** Called when command is submitted */
@@ -29,162 +26,133 @@ export interface CommandInputProps {
   placeholder?: string;
   /** Whether input is disabled */
   disabled?: boolean;
-  /** Custom symbols for completion (e.g., watchlist) */
-  customSymbols?: string[];
   /** Show bordered input box */
   showBorder?: boolean;
   /** Show status hints */
   showHints?: boolean;
   /** Model name to display */
   modelName?: string;
-  /** Width - use 'terminal' for full terminal width */
-  width?: number | 'compact' | 'standard' | 'full' | 'terminal';
+  width?: BoxWidth;
+}
+
+type InputState = {
+  line: Line;
+  /** What the user typed, kept while Tab swaps completions into the line */
+  typed: string;
+  showCompletions: boolean;
+  /** -1 while nothing is picked */
+  completionIndex: number;
+  /** -1 while not looking at earlier commands */
+  historyIndex: number;
+  /** The unfinished line to come back to from the history */
+  savedInput: string;
+};
+
+const EMPTY_INPUT: InputState = {
+  line: lineOf(''),
+  typed: '',
+  showCompletions: false,
+  completionIndex: -1,
+  historyIndex: -1,
+  savedInput: '',
+};
+
+const textOf = ({ line }: InputState): string => line.before + line.after;
+
+const completionsFor = (typed: string): string[] => (typed ? getCompletions(typed, loadWatchlist()) : []);
+
+function pickCompletion(state: InputState, completions: string[], step: 1 | -1): InputState {
+  if (completions.length === 0) return state;
+
+  const count = completions.length;
+  const nothingPicked = state.completionIndex === -1;
+  const completionIndex = nothingPicked && step === -1 ? count - 1 : (state.completionIndex + step + count) % count;
+  return { ...state, showCompletions: true, completionIndex, line: lineOf(completions[completionIndex]) };
+}
+
+/** Step 1 goes to an older command, -1 to a newer one */
+function pickHistory(state: InputState, history: string[], step: 1 | -1): InputState {
+  const historyIndex = state.historyIndex + step;
+  if (historyIndex < -1 || historyIndex >= history.length) return state;
+
+  const savedInput = state.historyIndex === -1 ? textOf(state) : state.savedInput;
+  return { ...state, historyIndex, savedInput, line: lineOf(historyIndex === -1 ? savedInput : history[historyIndex]) };
 }
 
 export function CommandInput({
   onSubmit,
   placeholder = 'Type command or ask anything...',
   disabled = false,
-  customSymbols = [],
   showBorder = true,
   showHints = true,
   modelName,
   width = 'standard',
 }: CommandInputProps): React.ReactElement {
-  const [value, setValue] = useState('');
-  const [completionIndex, setCompletionIndex] = useState(-1);
-  const [showCompletions, setShowCompletions] = useState(false);
-  const [historyIndex, setHistoryIndex] = useState(-1);
-  const [savedInput, setSavedInput] = useState('');
+  const [state, setState] = useState(EMPTY_INPUT);
+  // Several keys can arrive before the next render, and each has to see what the one before it did
+  const latest = useRef(EMPTY_INPUT);
+  const { history, reload: reloadHistory } = useHistory();
+  const { isRawModeSupported } = useStdin();
 
-  // Hooks
-  const { getCompletions } = useTabCompletion({ customSymbols });
-  const { history, prev: historyPrev, next: historyNext, reset: historyReset } = useHistory();
+  const completions = useMemo(() => completionsFor(state.typed), [state.typed]);
 
-  // Memoize completions to prevent rerenders
-  const completions = useMemo(
-    () => (value ? getCompletions(value) : EMPTY_COMPLETIONS),
-    [value, getCompletions]
-  );
+  const update = (next: InputState): void => {
+    latest.current = next;
+    setState(next);
+  };
 
-  // Handle input change
-  const handleChange = useCallback((newValue: string) => {
-    setValue(newValue);
-    setCompletionIndex(-1);
-    setShowCompletions(newValue.length > 0 && completions.length > 0);
-    // Reset history navigation when typing
-    if (historyIndex !== -1) {
-      setHistoryIndex(-1);
-    }
-  }, [completions.length, historyIndex]);
+  const submit = (): void => {
+    const command = textOf(latest.current).trim();
+    if (!command || disabled) return;
 
-  // Handle submit
-  const handleSubmit = useCallback((submittedValue: string) => {
-    const trimmed = submittedValue.trim();
-    if (!trimmed) return;
+    onSubmit(command);
+    reloadHistory();
+    update(EMPTY_INPUT);
+  };
 
-    onSubmit(trimmed);
-    setValue('');
-    setCompletionIndex(-1);
-    setShowCompletions(false);
-    setHistoryIndex(-1);
-    setSavedInput('');
-    historyReset();
-  }, [onSubmit, historyReset]);
-
-  // Keyboard handling (only active in TTY environments)
   useInput((input, key) => {
-    if (disabled) return;
+    const current = latest.current;
 
-    // Tab - cycle completions
-    if (key.tab) {
-      const currentCompletions = getCompletions(value);
-      if (currentCompletions.length > 0) {
-        const newIndex = key.shift
-          ? (completionIndex <= 0 ? currentCompletions.length - 1 : completionIndex - 1)
-          : (completionIndex >= currentCompletions.length - 1 ? 0 : completionIndex + 1);
-        setCompletionIndex(newIndex);
-        setShowCompletions(true);
-
-        // Apply the completion
-        const completion = currentCompletions[newIndex];
-        if (completion) {
-          setValue(completion);
-        }
-      }
-      return;
+    if (key.return) {
+      submit();
+    } else if (key.escape) {
+      update(current.showCompletions ? { ...current, showCompletions: false, completionIndex: -1 } : EMPTY_INPUT);
+    } else if (key.tab) {
+      if (!disabled) update(pickCompletion(current, completionsFor(current.typed), key.shift ? -1 : 1));
+    } else if (key.upArrow || key.downArrow) {
+      if (disabled) return;
+      const suggestions = current.showCompletions ? completionsFor(current.typed) : [];
+      update(suggestions.length > 0
+        ? pickCompletion(current, suggestions, key.upArrow ? -1 : 1)
+        : pickHistory(current, history, key.upArrow ? 1 : -1));
+    } else {
+      const line = editLine(current.line, input, key);
+      const text = line.before + line.after;
+      update(text === textOf(current)
+        ? { ...current, line }
+        : { ...EMPTY_INPUT, line, typed: text, showCompletions: text.length > 0 });
     }
-
-    // Up arrow - history prev or completion prev
-    if (key.upArrow) {
-      if (showCompletions && completions.length > 0) {
-        // Navigate completions
-        const newIndex = completionIndex <= 0 ? completions.length - 1 : completionIndex - 1;
-        setCompletionIndex(newIndex);
-        setValue(completions[newIndex] || value);
-      } else {
-        // Navigate history
-        if (historyIndex === -1) {
-          setSavedInput(value);
-        }
-        if (historyIndex < history.length - 1) {
-          const newIndex = historyIndex + 1;
-          setHistoryIndex(newIndex);
-          setValue(history[newIndex] || '');
-        }
-      }
-      return;
-    }
-
-    // Down arrow - history next or completion next
-    if (key.downArrow) {
-      if (showCompletions && completions.length > 0) {
-        // Navigate completions
-        const newIndex = completionIndex >= completions.length - 1 ? 0 : completionIndex + 1;
-        setCompletionIndex(newIndex);
-        setValue(completions[newIndex] || value);
-      } else {
-        // Navigate history
-        if (historyIndex > 0) {
-          const newIndex = historyIndex - 1;
-          setHistoryIndex(newIndex);
-          setValue(history[newIndex] || '');
-        } else if (historyIndex === 0) {
-          setHistoryIndex(-1);
-          setValue(savedInput);
-        }
-      }
-      return;
-    }
-
-    // Escape - clear completions or input
-    if (key.escape) {
-      if (showCompletions) {
-        setShowCompletions(false);
-        setCompletionIndex(-1);
-      } else if (value) {
-        setValue('');
-      }
-      return;
-    }
-  }, { isActive: isTTY });
+  }, { isActive: isRawModeSupported });
 
   // Build status hints (using stable array reference)
   const statusLeft = showHints ? (
-    <KeyHintGroup hints={DEFAULT_HINTS} />
+    <KeyHintGroup hints={disabled ? CANCEL_HINTS : DEFAULT_HINTS} />
   ) : null;
 
   const statusRight = modelName ? (
     <Text color={palette.textTertiary}>{modelName}</Text>
   ) : null;
 
+  const { before, after } = state.line;
+  const underCursor = [...after][0] ?? '';
+
   return (
     <InkBox flexDirection="column">
       {/* Tab completions */}
       <TabCompleter
         completions={completions}
-        selectedIndex={completionIndex}
-        visible={showCompletions && completions.length > 0}
+        selectedIndex={state.completionIndex}
+        visible={state.showCompletions}
       />
 
       {/* Input area */}
@@ -195,56 +163,14 @@ export function CommandInput({
         statusRight={statusRight}
       >
         <InkBox flexGrow={1}>
-          {value ? (
-            <TextInput
-              value={value}
-              onChange={handleChange}
-              onSubmit={handleSubmit}
-              placeholder=""
-            />
-          ) : (
-            <>
-              <TextInput
-                value={value}
-                onChange={handleChange}
-                onSubmit={handleSubmit}
-                placeholder=""
-              />
-              <Text color={palette.textTertiary}>{placeholder}</Text>
-            </>
-          )}
+          <Text>
+            {before}
+            <Text inverse>{underCursor || ' '}</Text>
+            {after.slice(underCursor.length)}
+            {!before && !after && <Text color={palette.textTertiary}>{placeholder}</Text>}
+          </Text>
         </InkBox>
       </InputArea>
-    </InkBox>
-  );
-}
-
-// Simple input without box (for inline use)
-export interface SimpleInputProps {
-  value: string;
-  onChange: (value: string) => void;
-  onSubmit: (value: string) => void;
-  placeholder?: string;
-  prompt?: string;
-}
-
-export function SimpleInput({
-  value,
-  onChange,
-  onSubmit,
-  placeholder = '',
-  prompt = '>',
-}: SimpleInputProps): React.ReactElement {
-  return (
-    <InkBox>
-      <Text color={palette.accent} bold>{prompt}</Text>
-      <Text> </Text>
-      <TextInput
-        value={value}
-        onChange={onChange}
-        onSubmit={onSubmit}
-        placeholder={placeholder}
-      />
     </InkBox>
   );
 }
