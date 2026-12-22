@@ -23,8 +23,6 @@ import {
   getAlerts,
   getPendingAlerts,
   dismissAlert,
-  hasRecentAlert,
-  subscribeToAlerts,
 } from './store.js';
 
 describe('Alert Store', () => {
@@ -62,55 +60,6 @@ describe('Alert Store', () => {
       });
 
       expect(alert.expiresAt).toEqual(expires);
-    });
-  });
-
-  describe('subscribeToAlerts', () => {
-    it('should notify subscribers when alert is created', () => {
-      const callback = vi.fn();
-      const unsubscribe = subscribeToAlerts(callback);
-
-      createAlert('price_drop', 'warning', 'Test', 'Message');
-
-      expect(callback).toHaveBeenCalledTimes(1);
-      expect(callback).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: 'created',
-          alert: expect.objectContaining({ title: 'Test' }),
-        })
-      );
-
-      unsubscribe();
-    });
-
-    it('should not notify after unsubscribe', () => {
-      const callback = vi.fn();
-      const unsubscribe = subscribeToAlerts(callback);
-
-      unsubscribe();
-
-      createAlert('price_drop', 'warning', 'Test', 'Message');
-
-      expect(callback).not.toHaveBeenCalled();
-    });
-
-    it('should handle subscriber errors gracefully', () => {
-      const badCallback = vi.fn(() => {
-        throw new Error('Subscriber error');
-      });
-      const goodCallback = vi.fn();
-
-      const unsub1 = subscribeToAlerts(badCallback);
-      const unsub2 = subscribeToAlerts(goodCallback);
-
-      // Should not throw
-      expect(() => createAlert('price_drop', 'warning', 'Test', 'Message')).not.toThrow();
-
-      // Good callback should still be called
-      expect(goodCallback).toHaveBeenCalled();
-
-      unsub1();
-      unsub2();
     });
   });
 

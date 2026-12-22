@@ -1,283 +1,130 @@
 /**
  * Alert Triggers
- * Detects conditions that should trigger alerts
+ * Turns price moves and earnings dates of the user's stocks into alerts, once each
  */
 
 import { getWatchlist } from '../db/watchlist.js';
 import { getHoldings } from '../db/portfolio.js';
 import { getQuotes, getEventsCalendar } from '../services/market.js';
-import { createAlert, hasRecentAlert, getAlertConfig, getTodayAlertCount } from './store.js';
-import type { AlertType, AlertConfig } from './types.js';
+import { formatMoney } from '../utils/format.js';
+import type { Quote } from '../types/index.js';
+import { createAlert, getAlertConfig, getTodayAlertCount, wasAlerted } from './store.js';
+import type { Alert, AlertConfig, AlertSeverity, AlertType } from './types.js';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+type NewAlert = {
+  type: AlertType;
+  severity: AlertSeverity;
+  symbol: string;
+  title: string;
+  message: string;
+  /** Names the event, so it is never reported twice */
+  occurrence: string;
+  data: Record<string, unknown>;
+  expiresAt?: Date;
+};
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Trigger Context
+// Price Moves
 // ═══════════════════════════════════════════════════════════════════════════
 
-interface TriggerContext {
-  config: AlertConfig;
-  watchlist: string[];
-  holdings: Array<{ symbol: string; shares: number; costBasis: number }>;
-  todayCount: number;
+/** One type per move, so a drop of a watched stock is not also a watchlist event */
+function moveType(percent: number, isWatched: boolean, config: AlertConfig): AlertType | null {
+  if (percent <= -config.priceDropThreshold) return 'price_drop';
+  if (percent >= config.priceSpikeThreshold) return 'price_spike';
+  if (isWatched && percent >= config.priceDropThreshold) return 'watchlist_event';
+  return null;
 }
 
-async function buildTriggerContext(): Promise<TriggerContext> {
+function moveSeverity(percent: number): AlertSeverity {
+  if (percent <= -10) return 'critical';
+  if (percent <= -7) return 'warning';
+  return 'info';
+}
+
+function describeMove(quote: Quote, isWatched: boolean, isHolding: boolean, config: AlertConfig): NewAlert[] {
+  const { symbol, price, change, changePercent } = quote;
+  const type = moveType(changePercent, isWatched, config);
+  // An outage brings back prices saved earlier, and those are old news
+  if (!type || quote.cachedAt) return [];
+
+  const direction = changePercent > 0 ? 'up' : 'down';
+  const percent = Math.abs(changePercent);
+  // The close a move started from stays the same until the next trading day
+  const previousClose = (price - change).toFixed(4);
+
+  return [{
+    type,
+    severity: moveSeverity(changePercent),
+    symbol,
+    title: `${symbol} ${direction} ${percent.toFixed(1)}%`,
+    message: `${symbol} is ${direction} ${percent.toFixed(2)}% today at ${formatMoney(price, quote.currency)}`,
+    occurrence: `${direction} from ${previousClose}`,
+    data: { price, changePercent, isHolding },
+  }];
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Earnings
+// ═══════════════════════════════════════════════════════════════════════════
+
+// Dates rarely change, and Yahoo needs one request per stock
+const EARNINGS_CHECK_MS = 6 * 60 * 60 * 1000;
+let earningsCheckedAt = 0;
+
+const toDay = (date: Date): string => date.toISOString().slice(0, 10);
+
+async function findEarnings(symbols: string[], config: AlertConfig): Promise<NewAlert[]> {
+  if (Date.now() - earningsCheckedAt < EARNINGS_CHECK_MS) return [];
+  const { earnings } = await getEventsCalendar(symbols);
+  earningsCheckedAt = Date.now();
+
+  return earnings.flatMap(({ symbol, date }) => {
+    const day = toDay(date);
+    const daysUntil = (Date.parse(day) - Date.parse(toDay(new Date()))) / DAY_MS;
+    if (daysUntil > config.earningsLookAheadDays) return [];
+
+    const when = daysUntil === 0 ? 'today' : daysUntil === 1 ? 'tomorrow' : `in ${daysUntil} days`;
+    const longDate = date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
+    return [{
+      type: 'earnings_soon' as const,
+      severity: daysUntil <= 1 ? 'warning' as const : 'info' as const,
+      symbol,
+      title: `${symbol} earnings ${when}`,
+      message: `${symbol} reports earnings on ${longDate}`,
+      occurrence: `earnings on ${day}`,
+      data: { date: day, daysUntil },
+      expiresAt: date,
+    }];
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Main Check
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Look at every watched or held stock and save the alerts that are new */
+export async function findNewAlerts(): Promise<Alert[]> {
   const config = getAlertConfig();
-  const watchlist = getWatchlist();
-  const holdings = getHoldings();
-  const todayCount = getTodayAlertCount();
-
-  return { config, watchlist, holdings, todayCount };
-}
-
-function canCreateAlert(ctx: TriggerContext, type: AlertType, symbol?: string): boolean {
-  // Check if alerts are enabled
-  if (!ctx.config.enabled) return false;
-
-  // Check daily limit
-  if (ctx.todayCount >= ctx.config.maxAlertsPerDay) return false;
-
-  // Check if this alert type is enabled
-  const condition = ctx.config.conditions.find(c => c.type === type);
-  if (!condition?.enabled) return false;
-
-  // Check for recent duplicate
-  if (hasRecentAlert(type, symbol, 24)) return false;
-
-  return true;
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Price Movement Triggers
-// ═══════════════════════════════════════════════════════════════════════════
-
-export async function checkPriceDrops(): Promise<number> {
-  const ctx = await buildTriggerContext();
-  let alertCount = 0;
-
-  if (!canCreateAlert(ctx, 'price_drop')) return 0;
-
-  // Get all symbols to monitor
-  const symbols = [...new Set([
-    ...ctx.watchlist,
-    ...ctx.holdings.map(h => h.symbol),
-  ])];
-
-  if (symbols.length === 0) return 0;
+  const watched = getWatchlist();
+  const held = getHoldings().map(holding => holding.symbol);
+  const symbols = [...new Set([...watched, ...held])];
+  if (!config.enabled || symbols.length === 0) return [];
 
   const quotes = await getQuotes(symbols);
+  const moves = quotes.flatMap(quote =>
+    describeMove(quote, watched.includes(quote.symbol), held.includes(quote.symbol), config)
+  );
+  const candidates = [...moves, ...await findEarnings(symbols, config)];
 
-  for (const quote of quotes) {
-    if (quote.changePercent <= -ctx.config.priceDropThreshold) {
-      if (canCreateAlert(ctx, 'price_drop', quote.symbol)) {
-        const isHolding = ctx.holdings.some(h => h.symbol === quote.symbol);
-        const severity = quote.changePercent <= -10 ? 'critical' :
-                        quote.changePercent <= -7 ? 'warning' : 'info';
+  const isEnabled = (type: AlertType): boolean =>
+    config.conditions.some(condition => condition.type === type && condition.enabled);
 
-        createAlert(
-          'price_drop',
-          severity,
-          `${quote.symbol} down ${Math.abs(quote.changePercent).toFixed(1)}%`,
-          `${quote.symbol} dropped ${Math.abs(quote.changePercent).toFixed(2)}% to $${quote.price.toFixed(2)}`,
-          {
-            symbol: quote.symbol,
-            data: {
-              price: quote.price,
-              changePercent: quote.changePercent,
-              isHolding,
-            },
-          }
-        );
-        alertCount++;
-        ctx.todayCount++;
-      }
-    }
-  }
-
-  return alertCount;
-}
-
-export async function checkPriceSpikes(): Promise<number> {
-  const ctx = await buildTriggerContext();
-  let alertCount = 0;
-
-  if (!canCreateAlert(ctx, 'price_spike')) return 0;
-
-  const symbols = [...new Set([
-    ...ctx.watchlist,
-    ...ctx.holdings.map(h => h.symbol),
-  ])];
-
-  if (symbols.length === 0) return 0;
-
-  const quotes = await getQuotes(symbols);
-
-  for (const quote of quotes) {
-    if (quote.changePercent >= ctx.config.priceSpikeThreshold) {
-      if (canCreateAlert(ctx, 'price_spike', quote.symbol)) {
-        const isHolding = ctx.holdings.some(h => h.symbol === quote.symbol);
-
-        createAlert(
-          'price_spike',
-          'info',
-          `${quote.symbol} up ${quote.changePercent.toFixed(1)}%`,
-          `${quote.symbol} surged ${quote.changePercent.toFixed(2)}% to $${quote.price.toFixed(2)}`,
-          {
-            symbol: quote.symbol,
-            data: {
-              price: quote.price,
-              changePercent: quote.changePercent,
-              isHolding,
-            },
-          }
-        );
-        alertCount++;
-        ctx.todayCount++;
-      }
-    }
-  }
-
-  return alertCount;
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Earnings Triggers
-// ═══════════════════════════════════════════════════════════════════════════
-
-export async function checkUpcomingEarnings(): Promise<number> {
-  const ctx = await buildTriggerContext();
-  let alertCount = 0;
-
-  if (!canCreateAlert(ctx, 'earnings_soon')) return 0;
-
-  const symbols = [...new Set([
-    ...ctx.watchlist,
-    ...ctx.holdings.map(h => h.symbol),
-  ])];
-
-  if (symbols.length === 0) return 0;
-
-  const calendar = await getEventsCalendar(symbols);
-  const now = new Date();
-  const lookAheadMs = ctx.config.earningsLookAheadDays * 24 * 60 * 60 * 1000;
-
-  for (const event of calendar.earnings) {
-    const eventDate = new Date(event.date);
-    const daysUntil = Math.ceil((eventDate.getTime() - now.getTime()) / (24 * 60 * 60 * 1000));
-
-    if (daysUntil > 0 && daysUntil <= ctx.config.earningsLookAheadDays) {
-      if (canCreateAlert(ctx, 'earnings_soon', event.symbol)) {
-        const isHolding = ctx.holdings.some(h => h.symbol === event.symbol);
-
-        createAlert(
-          'earnings_soon',
-          daysUntil <= 1 ? 'warning' : 'info',
-          `${event.symbol} earnings ${daysUntil === 1 ? 'tomorrow' : `in ${daysUntil} days`}`,
-          `${event.symbol} reports earnings on ${eventDate.toLocaleDateString()}`,
-          {
-            symbol: event.symbol,
-            data: {
-              date: event.date,
-              daysUntil,
-              isHolding,
-            },
-            expiresAt: eventDate,
-          }
-        );
-        alertCount++;
-        ctx.todayCount++;
-      }
-    }
-  }
-
-  return alertCount;
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Watchlist Event Triggers
-// ═══════════════════════════════════════════════════════════════════════════
-
-export async function checkWatchlistEvents(): Promise<number> {
-  const ctx = await buildTriggerContext();
-  let alertCount = 0;
-
-  if (!canCreateAlert(ctx, 'watchlist_event')) return 0;
-
-  if (ctx.watchlist.length === 0) return 0;
-
-  const quotes = await getQuotes(ctx.watchlist);
-
-  for (const quote of quotes) {
-    const absChange = Math.abs(quote.changePercent);
-
-    // Major move on watchlist item
-    if (absChange >= ctx.config.priceDropThreshold) {
-      if (canCreateAlert(ctx, 'watchlist_event', quote.symbol)) {
-        const direction = quote.changePercent >= 0 ? 'up' : 'down';
-        const severity = absChange >= 10 ? 'warning' : 'info';
-
-        createAlert(
-          'watchlist_event',
-          severity,
-          `${quote.symbol} ${direction} ${absChange.toFixed(1)}%`,
-          `Watchlist stock ${quote.symbol} moved ${direction} ${absChange.toFixed(2)}% to $${quote.price.toFixed(2)}`,
-          {
-            symbol: quote.symbol,
-            data: {
-              price: quote.price,
-              changePercent: quote.changePercent,
-              direction,
-            },
-          }
-        );
-        alertCount++;
-        ctx.todayCount++;
-      }
-    }
-  }
-
-  return alertCount;
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Main Trigger Check
-// ═══════════════════════════════════════════════════════════════════════════
-
-export interface TriggerCheckResult {
-  checked: boolean;
-  alertsCreated: number;
-  errors: string[];
-}
-
-export async function runAllTriggers(): Promise<TriggerCheckResult> {
-  const result: TriggerCheckResult = {
-    checked: true,
-    alertsCreated: 0,
-    errors: [],
-  };
-
-  const config = getAlertConfig();
-
-  if (!config.enabled) {
-    result.checked = false;
-    return result;
-  }
-
-  // Run each trigger and collect results
-  const triggers: Array<() => Promise<number>> = [
-    checkPriceDrops,
-    checkPriceSpikes,
-    checkUpcomingEarnings,
-    checkWatchlistEvents,
-  ];
-
-  for (const trigger of triggers) {
-    try {
-      const count = await trigger();
-      result.alertsCreated += count;
-    } catch (error) {
-      result.errors.push(error instanceof Error ? error.message : 'Unknown error');
-    }
-  }
-
-  return result;
+  return candidates
+    .filter(({ type, symbol, occurrence }) => isEnabled(type) && !wasAlerted(symbol, occurrence))
+    .slice(0, Math.max(0, config.maxAlertsPerDay - getTodayAlertCount()))
+    .map(({ type, severity, symbol, title, message, occurrence, data, expiresAt }) =>
+      createAlert(type, severity, title, message, { symbol, data: { ...data, occurrence }, expiresAt })
+    );
 }
