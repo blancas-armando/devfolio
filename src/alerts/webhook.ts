@@ -6,19 +6,30 @@
  */
 
 import { getDb } from '../db/index.js';
+import { fromDbTime } from '../db/time.js';
 import type { Alert, WebhookConfig, WebhookPayload, AlertType } from './types.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Webhook Management
 // ═══════════════════════════════════════════════════════════════════════════
 
-/**
- * Add a new webhook
- */
-export function addWebhook(url: string, name?: string): WebhookConfig {
-  const db = getDb();
+function parseWebhookUrl(text: string): string {
+  const url = URL.canParse(text) ? new URL(text) : null;
+  if (!url || !['http:', 'https:'].includes(url.protocol)) {
+    throw new Error('A webhook address must start with http:// or https://');
+  }
+  return url.href;
+}
 
-  const result = db.prepare(
+/**
+ * Add a new webhook. Its errors are written for the user.
+ */
+export function addWebhook(address: string, name?: string): WebhookConfig {
+  const url = parseWebhookUrl(address);
+  const existing = getWebhooks().find(webhook => webhook.url === url);
+  if (existing) throw new Error(`That webhook is already there as #${existing.id}`);
+
+  const result = getDb().prepare(
     'INSERT INTO webhooks (url, name) VALUES (?, ?)'
   ).run(url, name || null);
 
@@ -65,10 +76,17 @@ export function getWebhooks(): WebhookConfig[] {
     name: row.name || undefined,
     enabled: row.enabled === 1,
     alertTypes: row.alert_types ? JSON.parse(row.alert_types) : undefined,
-    createdAt: new Date(row.created_at),
-    lastUsedAt: row.last_used_at ? new Date(row.last_used_at) : undefined,
+    createdAt: fromDbTime(row.created_at),
+    lastUsedAt: row.last_used_at ? fromDbTime(row.last_used_at) : undefined,
     failCount: row.fail_count,
   }));
+}
+
+const MAX_FAILURES = 5;
+
+/** The webhooks that get alerts; one that keeps failing gets none until a test succeeds */
+export function getActiveWebhooks(): WebhookConfig[] {
+  return getWebhooks().filter(webhook => webhook.enabled && webhook.failCount < MAX_FAILURES);
 }
 
 /**
@@ -157,7 +175,7 @@ async function sendWebhook(webhook: WebhookConfig, payload: WebhookPayload): Pro
  * Send alert to all configured webhooks
  */
 export async function dispatchAlert(alert: Alert): Promise<{ sent: number; failed: number }> {
-  const webhooks = getWebhooks().filter(w => w.enabled && w.failCount < 5);
+  const webhooks = getActiveWebhooks();
   const payload = buildPayload(alert);
 
   let sent = 0;

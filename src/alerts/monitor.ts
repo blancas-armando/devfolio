@@ -1,173 +1,43 @@
 /**
  * Alert Monitor
- * Background monitoring service for proactive alerts
+ * While the app is open, checks for new alerts and sends them to the user's webhooks
  */
 
-import { runAllTriggers, type TriggerCheckResult } from './triggers.js';
-import { getAlertConfig, deleteOldAlerts, getPendingAlerts, subscribeToAlerts } from './store.js';
-import type { Alert, AlertCallback } from './types.js';
+import { findNewAlerts } from './triggers.js';
+import { deleteOldAlerts } from './store.js';
+import { DEFAULT_ALERT_CONFIG } from './types.js';
+import { dispatchAlert, getActiveWebhooks } from './webhook.js';
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Monitor State
-// ═══════════════════════════════════════════════════════════════════════════
+const KEEP_ALERTS_DAYS = 30;
 
-interface MonitorState {
-  running: boolean;
-  intervalId: NodeJS.Timeout | null;
-  lastCheck: Date | null;
-  lastResult: TriggerCheckResult | null;
+let timer: NodeJS.Timeout | null = null;
+
+export function startMonitor(): void {
+  if (timer) return;
+  timer = setInterval(checkInBackground, DEFAULT_ALERT_CONFIG.checkIntervalMs);
+  timer.unref();
+  void checkInBackground();
 }
 
-const state: MonitorState = {
-  running: false,
-  intervalId: null,
-  lastCheck: null,
-  lastResult: null,
-};
+export function stopMonitor(): void {
+  if (timer) clearInterval(timer);
+  timer = null;
+}
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Monitor Control
-// ═══════════════════════════════════════════════════════════════════════════
+/** Without a webhook there is nobody to tell, so this asks Yahoo for nothing */
+export async function checkAlerts(): Promise<void> {
+  if (getActiveWebhooks().length === 0) return;
 
-/**
- * Start the background alert monitor
- */
-export function startMonitor(): boolean {
-  if (state.running) {
-    return false;
+  deleteOldAlerts(KEEP_ALERTS_DAYS);
+  for (const alert of await findNewAlerts()) {
+    await dispatchAlert(alert);
   }
-
-  const config = getAlertConfig();
-
-  if (!config.enabled) {
-    return false;
-  }
-
-  state.running = true;
-
-  // Run initial check
-  runCheck();
-
-  // Set up interval
-  state.intervalId = setInterval(runCheck, config.checkIntervalMs);
-
-  return true;
 }
 
-/**
- * Stop the background alert monitor
- */
-export function stopMonitor(): boolean {
-  if (!state.running) {
-    return false;
-  }
-
-  if (state.intervalId) {
-    clearInterval(state.intervalId);
-    state.intervalId = null;
-  }
-
-  state.running = false;
-  return true;
-}
-
-/**
- * Check if the monitor is running
- */
-export function isMonitorRunning(): boolean {
-  return state.running;
-}
-
-/**
- * Get monitor status
- */
-export function getMonitorStatus(): {
-  running: boolean;
-  lastCheck: Date | null;
-  lastResult: TriggerCheckResult | null;
-} {
-  return {
-    running: state.running,
-    lastCheck: state.lastCheck,
-    lastResult: state.lastResult,
-  };
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Check Execution
-// ═══════════════════════════════════════════════════════════════════════════
-
-async function runCheck(): Promise<void> {
+async function checkInBackground(): Promise<void> {
   try {
-    state.lastResult = await runAllTriggers();
-    state.lastCheck = new Date();
-
-    // Cleanup old alerts periodically
-    if (Math.random() < 0.1) {
-      deleteOldAlerts(30);
-    }
+    await checkAlerts();
   } catch {
-    // Silently handle errors to not crash background process
-    state.lastResult = {
-      checked: false,
-      alertsCreated: 0,
-      errors: ['Monitor check failed'],
-    };
+    // Most likely an outage, and a message would land in the middle of the user's work. The next check tries again.
   }
 }
-
-/**
- * Manually trigger a check
- */
-export async function manualCheck(): Promise<TriggerCheckResult> {
-  const result = await runAllTriggers();
-  state.lastCheck = new Date();
-  state.lastResult = result;
-  return result;
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Alert Subscriptions
-// ═══════════════════════════════════════════════════════════════════════════
-
-/**
- * Subscribe to new alerts
- */
-export function onAlert(callback: AlertCallback): () => void {
-  return subscribeToAlerts(callback);
-}
-
-/**
- * Get pending alerts summary
- */
-export function getAlertSummary(): {
-  pending: number;
-  critical: number;
-  warning: number;
-  info: number;
-  alerts: Alert[];
-} {
-  const alerts = getPendingAlerts();
-
-  return {
-    pending: alerts.length,
-    critical: alerts.filter(a => a.severity === 'critical').length,
-    warning: alerts.filter(a => a.severity === 'warning').length,
-    info: alerts.filter(a => a.severity === 'info').length,
-    alerts: alerts.slice(0, 10),
-  };
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Export Alert Store Functions
-// ═══════════════════════════════════════════════════════════════════════════
-
-export {
-  getPendingAlerts,
-  getAlerts,
-  dismissAlert,
-  markAlertRead,
-  dismissAllAlerts,
-  getAlertConfig,
-  updateAlertConfig,
-} from './store.js';

@@ -79,17 +79,6 @@ export const DEFAULT_ALERT_CONFIG: AlertConfig = {
 };
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Alert Events
-// ═══════════════════════════════════════════════════════════════════════════
-
-export interface AlertEvent {
-  type: 'created' | 'updated' | 'dismissed';
-  alert: Alert;
-}
-
-export type AlertCallback = (event: AlertEvent) => void;
-
-// ═══════════════════════════════════════════════════════════════════════════
 // Webhook Configuration
 // ═══════════════════════════════════════════════════════════════════════════
 

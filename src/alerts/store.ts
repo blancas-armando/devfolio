@@ -4,7 +4,8 @@
  */
 
 import { getDb } from '../db/index.js';
-import type { Alert, AlertType, AlertSeverity, AlertStatus, AlertConfig, AlertCallback, AlertEvent } from './types.js';
+import { fromDbTime } from '../db/time.js';
+import type { Alert, AlertType, AlertSeverity, AlertStatus, AlertConfig } from './types.js';
 import { DEFAULT_ALERT_CONFIG } from './types.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -34,32 +35,6 @@ export function initializeAlertSchema(): void {
       value TEXT NOT NULL
     );
   `);
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Alert Subscribers
-// ═══════════════════════════════════════════════════════════════════════════
-
-const subscribers: AlertCallback[] = [];
-
-export function subscribeToAlerts(callback: AlertCallback): () => void {
-  subscribers.push(callback);
-  return () => {
-    const index = subscribers.indexOf(callback);
-    if (index >= 0) {
-      subscribers.splice(index, 1);
-    }
-  };
-}
-
-function notifySubscribers(event: AlertEvent): void {
-  for (const callback of subscribers) {
-    try {
-      callback(event);
-    } catch {
-      // Ignore subscriber errors
-    }
-  }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -106,7 +81,6 @@ export function createAlert(
     expiresAt: options.expiresAt ?? null,
   };
 
-  notifySubscribers({ type: 'created', alert });
 
   return alert;
 }
@@ -167,8 +141,8 @@ export function getAlerts(options: {
     title: row.title,
     message: row.message,
     data: row.data ? JSON.parse(row.data) : {},
-    createdAt: new Date(row.created_at),
-    expiresAt: row.expires_at ? new Date(row.expires_at) : null,
+    createdAt: fromDbTime(row.created_at),
+    expiresAt: row.expires_at ? fromDbTime(row.expires_at) : null,
   }));
 }
 
@@ -194,14 +168,6 @@ export function updateAlertStatus(id: number, status: AlertStatus): boolean {
   const db = getDb();
 
   const result = db.prepare('UPDATE alerts SET status = ? WHERE id = ?').run(status, id);
-
-  if (result.changes > 0) {
-    const alerts = getAlerts({ limit: 1 });
-    const alert = alerts.find(a => a.id === id);
-    if (alert) {
-      notifySubscribers({ type: 'updated', alert: { ...alert, status } });
-    }
-  }
 
   return result.changes > 0;
 }
@@ -271,23 +237,12 @@ export function updateAlertConfig(updates: Partial<AlertConfig>): AlertConfig {
 // Alert Deduplication
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function hasRecentAlert(type: AlertType, symbol?: string, withinHours = 24): boolean {
+/** Whether this event, such as one day's drop, was already reported for the stock */
+export function wasAlerted(symbol: string, occurrence: string): boolean {
   initializeAlertSchema();
-  const db = getDb();
-
-  let sql = `
-    SELECT COUNT(*) as count FROM alerts
-    WHERE type = ? AND created_at > datetime('now', '-' || ? || ' hours')
-  `;
-  const params: unknown[] = [type, withinHours];
-
-  if (symbol) {
-    sql += ' AND symbol = ?';
-    params.push(symbol);
-  }
-
-  const row = db.prepare(sql).get(...params) as { count: number };
-  return row.count > 0;
+  return getDb()
+    .prepare("SELECT 1 FROM alerts WHERE symbol = ? AND json_extract(data, '$.occurrence') = ?")
+    .get(symbol, occurrence) !== undefined;
 }
 
 export function getTodayAlertCount(): number {

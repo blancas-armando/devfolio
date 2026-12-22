@@ -7,6 +7,7 @@
 import React, { useState, useCallback } from 'react';
 import { createRequire } from 'module';
 import { render, useApp, useInput } from 'ink';
+import { startMonitor, stopMonitor } from './alerts/monitor.js';
 import { closeDb } from './db/index.js';
 import { App } from './app/App.js';
 import { loadEnv } from './app/env.js';
@@ -26,6 +27,7 @@ if (!process.stdin.isTTY) {
 
 // Handle cleanup
 process.on('exit', () => {
+  stopMonitor();
   closeDb();
 });
 
@@ -60,6 +62,8 @@ function EntryPoint(): React.ReactElement {
 
 // Render the Ink app
 const { waitUntilExit } = render(<EntryPoint />, { exitOnCtrlC: false });
+
+startMonitor();
 
 // Wait for exit
 waitUntilExit().then(() => {
