@@ -2,7 +2,8 @@
  * Structured Logger Utility
  *
  * Environment-based logging with service/operation context.
- * Respects LOG_LEVEL env var: debug, info, warn, error (default: warn)
+ * Silent unless DEBUG is set, because log lines would print over the app's screen.
+ * LOG_LEVEL then picks how much to show: debug, info, warn, error (default: warn)
  */
 
 import { categorizeError, type AppError } from './errors.js';
@@ -48,6 +49,7 @@ function getConfiguredLevel(): LogLevel {
 }
 
 function shouldLog(level: LogLevel): boolean {
+  if (!process.env.DEBUG) return false;
   const configuredLevel = getConfiguredLevel();
   return LOG_LEVELS[level] >= LOG_LEVELS[configuredLevel];
 }

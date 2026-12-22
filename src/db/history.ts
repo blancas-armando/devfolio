@@ -4,6 +4,7 @@
  */
 
 import { getDb } from './index.js';
+import { fromDbTime } from './time.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Types
@@ -48,13 +49,13 @@ export function addToHistory(command: string): CommandHistoryEntry {
 export function getHistory(limit: number = 50): CommandHistoryEntry[] {
   const db = getDb();
   const rows = db.prepare(
-    'SELECT id, command, executed_at FROM command_history ORDER BY executed_at DESC LIMIT ?'
+    'SELECT id, command, executed_at FROM command_history ORDER BY id DESC LIMIT ?'
   ).all(limit) as { id: number; command: string; executed_at: string }[];
 
   return rows.map(r => ({
     id: r.id,
     command: r.command,
-    executedAt: new Date(r.executed_at),
+    executedAt: fromDbTime(r.executed_at),
   }));
 }
 
@@ -67,14 +68,14 @@ export function searchHistory(query: string, limit: number = 20): CommandHistory
     `SELECT id, command, executed_at
      FROM command_history
      WHERE command LIKE ?
-     ORDER BY executed_at DESC
+     ORDER BY id DESC
      LIMIT ?`
   ).all(`%${query}%`, limit) as { id: number; command: string; executed_at: string }[];
 
   return rows.map(r => ({
     id: r.id,
     command: r.command,
-    executedAt: new Date(r.executed_at),
+    executedAt: fromDbTime(r.executed_at),
   }));
 }
 
@@ -84,7 +85,7 @@ export function searchHistory(query: string, limit: number = 20): CommandHistory
 export function getHistoryCommand(num: number): string | null {
   const db = getDb();
   const row = db.prepare(
-    'SELECT command FROM command_history ORDER BY executed_at DESC LIMIT 1 OFFSET ?'
+    'SELECT command FROM command_history ORDER BY id DESC LIMIT 1 OFFSET ?'
   ).get(num - 1) as { command: string } | undefined;
 
   return row?.command ?? null;
@@ -100,14 +101,14 @@ export function getUniqueHistory(limit: number = 30): CommandHistoryEntry[] {
     `SELECT id, command, MAX(executed_at) as executed_at
      FROM command_history
      GROUP BY command
-     ORDER BY executed_at DESC
+     ORDER BY id DESC
      LIMIT ?`
   ).all(limit) as { id: number; command: string; executed_at: string }[];
 
   return rows.map(r => ({
     id: r.id,
     command: r.command,
-    executedAt: new Date(r.executed_at),
+    executedAt: fromDbTime(r.executed_at),
   }));
 }
 

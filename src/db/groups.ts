@@ -4,6 +4,7 @@
  */
 
 import { getDb } from './index.js';
+import { fromDbTime } from './time.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Types
@@ -88,7 +89,7 @@ export function getGroup(name: string): ComparisonGroup | null {
     name: group.name,
     type: group.type,
     members: members.map(m => m.symbol),
-    createdAt: new Date(group.created_at),
+    createdAt: fromDbTime(group.created_at),
   };
 }
 
@@ -112,7 +113,7 @@ export function getAllGroups(): ComparisonGroup[] {
       name: g.name,
       type: g.type,
       members: members.map(m => m.symbol),
-      createdAt: new Date(g.created_at),
+      createdAt: fromDbTime(g.created_at),
     };
   });
 }
